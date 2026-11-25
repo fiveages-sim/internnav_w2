@@ -352,7 +352,18 @@ python3 ~/internnav_w2_bridge.py \
 
 ### Live
 
-dry-run 后若显存占满 / 再次 init 会 500，先重启 S1。急停就绪；自动模式开。去掉 `--dry-run`：
+**跑之前先在 zy 上确认——dry-run 已经把唯一一次 init 用掉了：**
+
+```bash
+nvidia-smi --query-compute-apps=pid,used_memory --format=csv
+# 占着约 30 GB 的 python PID 就是 dry-run 那个 agent：杀掉再重起 S1
+pkill -f 'scripts/eval/start_server.py'; sleep 3
+ss -lntp | grep 8087 || echo "8087 free"
+```
+
+然后按 § S1 重起服务端，等到 `Uvicorn running on http://0.0.0.0:8087`。**省掉这一步就是最常见的 live 失败：`/agent/init` → HTTP 500 `CUDA out of memory`。**
+
+急停就绪；自动模式开。去掉 `--dry-run`：
 
 ```bash
 # 原版 DualVLN

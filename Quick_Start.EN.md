@@ -352,7 +352,18 @@ Expect `InternNav init OK` then `step N/10 … action=…`. Exit core dump is of
 
 ### Live
 
-Restart S1 after dry-run if VRAM is full / next init would 500. E-stop in hand; 自动模式 on. Drop `--dry-run`:
+**Pre-flight — the dry-run burned the only init.** Before the live run, on **zy**:
+
+```bash
+nvidia-smi --query-compute-apps=pid,used_memory --format=csv
+# a python PID holding ~30 GB is the dry-run agent: kill it, then relaunch S1
+pkill -f 'scripts/eval/start_server.py'; sleep 3
+ss -lntp | grep 8087 || echo "8087 free"
+```
+
+Then relaunch § S1 and wait for `Uvicorn running on http://0.0.0.0:8087`. **Skipping this is the single most common live-run failure: `/agent/init` → HTTP 500 `CUDA out of memory`.**
+
+E-stop in hand; 自动模式 on. Drop `--dry-run`:
 
 ```bash
 # Original DualVLN
