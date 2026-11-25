@@ -10,12 +10,14 @@
 | **W1** | W2-019 | `fiveages@W2-019` | 头部 Orbbec 相机（**domain 77**） |
 | **W2** | W2-019 | `fiveages@W2-019` | 检查 / `/cmd_vel` 冒烟 / bridge |
 | **W3** | W2 NoMachine | 桌面终端 | `rqt_image_view` |
+| **W4** | W2-019 | `fiveages@W2-019` | `ros2 bag record`（SocialGen **必录**） |
+| **A1** | zy（GPU） | zy 本机 | 归档 bag → `~/SocialGen/rosbag/` |
 
 Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停。`--no-tuck`（**禁止** `--tuck-body`）。**只**跑一个 `rmw_zenohd` — 在底盘接入前于 W2 启动。
 
 ## 终端分工 — 哪条命令在哪个终端跑
 
-五个终端，按顺序开。每个都**保持开着**，不要拿一个终端兼做两种角色。
+七个终端，按顺序开。每个都**保持开着**，不要拿一个终端兼做两种角色。
 
 | # | 终端 | 机器 | 运行内容 | 保持运行？ |
 |---|------|------|----------|-----------|
@@ -24,9 +26,12 @@ Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停
 | 3 | `S1` | **zy** 终端 | `start_server.py`（DualVLN HTTP `:8087`） | 是，每个模型一份 |
 | 4 | `W1` | W2 SSH ② | Orbbec 头部相机 launch | 是 |
 | 5 | `W2` | W2 SSH ③ | 检查 → 冒烟 → **bridge（dry-run / live）** | 是，跑车期间 |
-| 6 | `W4` | W2 SSH ④ | `ros2 bag record`（可选，排查用） | 仅在录制时 |
+| 6 | `W4` | W2 SSH ④ | `ros2 bag record`（**每次 SocialGen 运行必录**） | bridge 前开、bridge 退出后停 |
+| 7 | `A1` | **zy** 终端 | 归档 bag + 分析结果 → `~/SocialGen/rosbag/` | 每次运行结束后 |
 
 `S1` 必须是**你自己的**终端，不要用编辑器托管的后台终端——那个 shell 一关，服务端就死，W2 会报 `Connection refused`。
+
+**bag 归档位置：** 所有 SocialGen bag 归档到 **zy** 的 `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/`。W2 上的 `~/bags/` 只是中转目录。详见 § W4。
 
 ## 运行手册
 
@@ -42,7 +47,7 @@ Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停
 | 6 | `W2` | dry-run，`--model-path checkpoints/InternVLA-N1-DualVLN --dry-run` |
 | 7 | `W2` | live：同一命令去掉 `--dry-run` |
 
-### B. 微调 SocialGen
+### B. 微调 SocialGen（必须录 rosbag）
 
 | 步骤 | 终端 | 命令 |
 |------|------|------|
@@ -50,9 +55,47 @@ Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停
 | 3 | `S1` | **重启**服务端（`Ctrl+C` 后重跑）——5090 一次只能挂一个 agent |
 | 4 | `W2` | dry-run，`--model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 --dry-run` |
 | 5 | `S1` | live 前**再重启**一次服务端 |
-| 6 | `W2` | live：同一命令去掉 `--dry-run` |
+| 6 | `W4` | dry-run **之后**才开始录制 `ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) …`（§ W4） |
+| 7 | `W2` | live：同一命令去掉 `--dry-run`（此时 bag 已在录） |
+| 8 | `W4` | bridge 退出**之后**再 `Ctrl+C` 停录制 |
+| 9 | `A1` | `ros2 bag info` 校验后拷到 zy 的 `~/SocialGen/rosbag/`（§ W4） |
 
-基座 ↔ SocialGen 切换**一定**要重启服务端；跳过就会 `/agent/init` → HTTP 500（OOM）。
+基座 ↔ SocialGen 切换**一定**要重启服务端；跳过就会 `/agent/init` → HTTP 500（OOM）。dry-run 已经用掉那唯一一次 init，所以第 6 步不能省。
+
+### C. SocialGen 换一条新指令
+
+流程与 Runbook B 完全相同——**只有 `--instruction` 变了**。不重训、不换权重。
+
+| 步骤 | 终端 | 命令 |
+|------|------|------|
+| 1 | `Z1`/`C1`/`W1` | 已在跑就复用 |
+| 2 | `S1` | `Ctrl+C` 后重跑 `start_server.py`（重新 init） |
+| 3 | `W2` | 用新 `--instruction` 跑 dry-run |
+| 4 | `S1` | 再重启一次 |
+| 5 | `W4` | 开始录制，bag 名带指令标签 |
+| 6 | `W2` | 用新 `--instruction` 跑 live |
+| 7 | `W4` | bridge 退出后 `Ctrl+C` |
+| 8 | `A1` | 归档到 `~/SocialGen/rosbag/` |
+
+```bash
+# W2 —— 先 dry-run，再去掉 --dry-run 跑同一条命令
+python3 ~/internnav_w2_bridge.py \
+  --host 192.168.110.35 --port 8087 \
+  --model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 \
+  --rgb-topic /camera_head/color/image_raw \
+  --no-use-sim-time --width 640 --height 480 \
+  --instruction "Move towards the blue bin beside the door and stop in front of it." \
+  --dry-run --no-tuck --max-steps 10
+```
+
+写指令的规则（比调模型参数更关键）：
+
+- **起点就能看见的一个地标** ＋ 明确的停止条件：`"Move towards the blue bin beside the door and stop in front of it."`
+- 保持与参考指令**相同的句式**（"Move towards the … and stop in front of it"）——SocialGen 就是在它上面微调的。换动词可以，换目标的*类型*（物体 / 路线 / 遥操）不行。
+- 6–20 个英文词，不要 "please"，不要逐步遥操描述。
+- 第 1 步时若目标不在视野内，`-1` WAIT 或先转向都是正常表现。
+
+bag 名带上指令标签，方便 A/B 对比：`~/bags/socialgen_$(date +%Y%m%d_%H%M%S)_bluebin`。
 
 **Domain ID。** 底盘网页有平台域 `0`（内部）与**外域 `77`**（联机）。`/chassis/v1/*` 与 `/cmd_vel` 在 **77**。相机 + bridge + rqt 须用 `ROS_DOMAIN_ID=77`。不同 domain ⇒ 同一 Zenoh router 上话题列表不同——属正常。
 
@@ -366,14 +409,38 @@ python3 ~/save_head_rgb.py --out /tmp/w2_head_rgb.png
 
 ---
 
-## W4 — rosbag（录一次运行做排查）
+## W4 — rosbag（每次 SocialGen 运行都录）
 
-当车**能动**但没到目标时用它：bag 把 RGB + `/cmd_vel` + 里程计记在同一时钟上，能看清策略实际收到了什么。
+### rosbag 到底是什么
 
-**另开一个 SSH（第 4 个）。** 环境与 W2 相同（domain 77）。先确认存储：
+rosbag 是 ROS 2 的录制格式。`ros2 bag record` 订阅指定话题，把每条消息连同**接收时间戳**写进一个归档（本仓库用 **MCAP**），另外生成一个小的 `metadata.yaml` 索引；因此所有通道共用一条时间轴。`ros2 bag play` 按原始时间间隔重新发布。bag 是**被动旁路观测**——InternNav、bridge、底盘的运行方式与不录时完全一致。
+
+对一次 SocialGen 运行，bag 同时回答两个问题：
+
+- **策略看到了什么？** —— `/camera_head/color/image_raw`（原始 10 Hz 流）与 `/internnav/observation`（真正送进模型的那一帧缩放图）。
+- **它决定了什么、底盘有没有执行？** —— `/internnav/step` + `/internnav/action`（模型输出）、`/cmd_vel`（实际下发的运动）、`/chassis/v1/odometry`（底盘是否真的动了）。
+
+### 归档规则（强制）
+
+**所有当前与将来的 SocialGen bag 都放在 zy 的 `/home/zy/SocialGen/rosbag/`。**
+
+| 规则 | 说明 |
+|---|---|
+| 固定路径 | `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/` |
+| 目录内容 | `socialgen_<stamp>_0.mcap` + `metadata.yaml` |
+| 录制主机 | W2-019（只有机器人会发布这些话题） |
+| W2 的 `~/bags` | **仅中转**——跑完立刻拷到 zy，然后删除 |
+| 保留策略 | 时间戳不复用、不覆盖；一次运行一个目录 |
+| 参考样例 | `socialgen_20261125_161538`——81.4 s，2.1 GiB，12 个模型步，以 STOP 结束 |
+
+命名：微调模型用 `socialgen_<timestamp>`，原版用 `base_<timestamp>`；对比指令时加后缀，如 `socialgen_20261125_161538_chairB`。
+
+### 用哪个终端
+
+**另开一个 SSH（第 4 个，`W4`）。** 环境与 W2 相同（domain 77）。先确认存储——3 分钟的 episode 约 5 GB：
 
 ```bash
-ros2 bag list storage          # 应有 sqlite3
+ros2 bag list storage          # 应有 mcap / sqlite3
 df -h ~                         # 需数 GB 空闲
 ros2 topic list | grep image_raw
 ```
@@ -386,11 +453,11 @@ W2 上**没有** `/compressed` 话题（Orbbec 的 `compressed_pub` 插件加载
 | 180 s | 5.0 GB |
 | 480 s | 13.3 GB |
 
-体积和时长**都要**设上限（真正的停止还是 `Ctrl+C`，这两个只是保险）：
+体积和时长**都要**设上限（真正的停止还是 `Ctrl+C`，这两个只是保险）。录制目录统一用 `socialgen_*` 前缀，方便后面归档：
 
 ```bash
 mkdir -p ~/bags
-ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
+ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) \
   --max-bag-size 3000000000 \
   --max-bag-duration 180 \
   /camera_head/color/image_raw \
@@ -416,21 +483,22 @@ ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
 
 **模型并不按 10 Hz 取图。** bridge 是同步循环：取一帧 → 一次 HTTP `/step` → 执行一个动作 → 再取帧。模型输入频率 = `1 / (infer_s + 动作时长 + step_pause)`。`infer_s ≈ 0.3 s` + 0.85 s 转向时约 **0.9 Hz**；`infer_s ≈ 3.9 s` 时降到约 **0.2 Hz**。**约 90% 的相机帧被丢弃**——每步只用最新那一帧。
 
-`/internnav/rate` 让这个频率在 bag 里可测，`/internnav/observation` 证明用的是哪一帧：
+`/internnav/rate` 让这个频率在 bag 里可测，`/internnav/observation` 证明用的是哪一帧（注意**给路径加引号**——不加引号的 `~/bags/socialgen_*` 会展开成多个目录，所有 bag 工具都会报 `unrecognized arguments`）：
 
 ```bash
-ros2 bag play ~/bags/run_* --topics /internnav/rate &
+BAG=~/bags/socialgen_20261125_161538
+ros2 bag play "$BAG" --topics /internnav/rate &
 ros2 topic echo /internnav/rate --once
 
 # 完整逐步表（动作 + 推理耗时 + 每步频率）
-ros2 bag play ~/bags/run_* --topics /internnav/step &
+ros2 bag play "$BAG" --topics /internnav/step &
 ros2 topic echo /internnav/step
 ```
 
 顺序：**先开 bag → 再起 bridge → 跑车 → 停 bridge → `Ctrl+C` 停 bag。** 然后：
 
 ```bash
-ros2 bag info ~/bags/run_*
+ros2 bag info "$BAG"
 ```
 
 录制还在跑时 `Could not find metadata in bag directory` 是**正常现象**——`metadata.yaml` 只在关闭时写入。先停录制再看。
@@ -438,7 +506,7 @@ ros2 bag info ~/bags/run_*
 还要确认这一趟真的下发过运动指令：`/cmd_vel` 应有**数百条**。若只有 2 条，说明 bridge 在 init 就挂了、根本没进 step 循环。
 
 ```bash
-ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # 看帧
+ros2 bag play "$BAG" --topics /camera_head/color/image_raw   # 看帧
 ```
 
 **`Could not find metadata in bag directory`** 说明你在查一个**还在录制**（或被强杀）的 bag。`metadata.yaml` 只在正常停止时写入。`Ctrl+C` 那个 `ros2 bag record` 终端，或按 PID 停：
@@ -447,10 +515,31 @@ ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # 看帧
 pgrep -af 'ros2 bag record'
 kill -INT <PID>          # SIGINT 等价 Ctrl+C，会落盘并写 metadata
 sleep 5
-ros2 bag info ~/bags/run_*
+ros2 bag info "$BAG"
 ```
 
 **不要** `kill -9` 录制进程——bag 会变成读不出来的残留文件。
+
+### A1 — 归档（每次运行结束立刻做）
+
+录制进程关闭后 bag 才算完整。把它拷到 zy 上的 SocialGen 固定归档目录（在 **zy** 的 shell 里执行，不要在 W2 的 SSH 里）：
+
+```bash
+mkdir -p ~/SocialGen/rosbag
+scp -r fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
+# 或断点续传：
+rsync -a --info=progress2 fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
+```
+
+`scp` 必须带 `-r`（bag 是目录）。然后校验，并清理 W2 上的中转副本：
+
+```bash
+# zy
+ros2 bag info ~/SocialGen/rosbag/socialgen_20261125_161538 | head -8
+
+# W2 —— 确认拷贝无误后再删
+rm -rf ~/bags/socialgen_20261125_161538
+```
 
 结果怎么读：
 
@@ -461,7 +550,24 @@ ros2 bag info ~/bags/run_*
 | `action = 0` 出现过早 | 过早 STOP |
 | 只有 `angular.z` 反复变号 | 原地打转 |
 
-每种变体（基座、SocialGen、指令 A/B）各留一个 bag，之后用 `scp` 拷出 W2。
+每种变体（基座、SocialGen、指令 A/B）各留一个 bag，**全部**归档到 `~/SocialGen/rosbag/`。
+
+### 分析工具（`internnav_w2/scripts/`）
+
+在 W2 上用**系统 Python** 跑（需要 `rosbag2_py` + `cv2`），不要用 InternNav venv：
+
+```bash
+BAG=~/bags/socialgen_20261125_161538
+python3 ~/bag_frames.py "$BAG" --every 4.0 --limit 30 -o /tmp/sg_frames --sheet /tmp/sg_sheet.png
+python3 ~/bag_actions.py "$BAG" --min-seg 0.15 --csv /tmp/sg_actions.csv
+```
+
+再把体积很小的分析结果一并拷到 zy，和 bag 放在一起：
+
+```bash
+mkdir -p ~/SocialGen/rosbag/socialgen_20261125_161538_review
+rsync -a fiveages@192.168.110.69:'/tmp/sg_frames' fiveages@192.168.110.69:'/tmp/sg_sheet.png' fiveages@192.168.110.69:'/tmp/sg_actions.csv' ~/SocialGen/rosbag/socialgen_20261125_161538_review/
+```
 
 ---
 

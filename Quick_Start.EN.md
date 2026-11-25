@@ -10,12 +10,14 @@
 | **W1** | W2-019 | `fiveages@W2-019` | Head Orbbec camera (**domain 77**) |
 | **W2** | W2-019 | `fiveages@W2-019` | Checks / `/cmd_vel` smoke / bridge |
 | **W3** | W2 NoMachine | desktop terminal | `rqt_image_view` |
+| **W4** | W2-019 | `fiveages@W2-019` | `ros2 bag record` (**required** for SocialGen) |
+| **A1** | zy (GPU) | on zy | archive bags → `~/SocialGen/rosbag/` |
 
 Dry-run and live **must** run on **W2-019**, not zy. E-stop before live. `--no-tuck` (never `--tuck-body`). **One** `rmw_zenohd` only — start on W2 before the chassis joins.
 
 ## Terminal map — what to run where
 
-Five terminals, in this order. Keep each one **open and running**; do not reuse a terminal for a different role.
+Seven terminals, in this order. Keep each one **open and running**; do not reuse a terminal for a different role.
 
 | # | Terminal | Machine | Runs | Keep alive? |
 |---|----------|---------|------|-------------|
@@ -24,9 +26,12 @@ Five terminals, in this order. Keep each one **open and running**; do not reuse 
 | 3 | `S1` | **zy** terminal | `start_server.py` (DualVLN HTTP `:8087`) | yes, per model |
 | 4 | `W1` | W2 SSH #2 | Orbbec head camera launch | yes |
 | 5 | `W2` | W2 SSH #3 | checks → smoke → **bridge (dry-run / live)** | yes, while driving |
-| 6 | `W4` | W2 SSH #4 | `ros2 bag record` (optional, debugging) | only during a recorded run |
+| 6 | `W4` | W2 SSH #4 | `ros2 bag record` (**mandatory for every SocialGen episode**) | start before the bridge, stop after it exits |
+| 7 | `A1` | **zy** terminal | archive bag + review outputs → `~/SocialGen/rosbag/` | after each run |
 
 `S1` must be your **own** terminal, not an editor-managed background shell — if that shell is closed, the server dies and W2 gets `Connection refused`.
+
+**Where bags live:** every SocialGen bag is archived on **zy** at `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/`. W2's `~/bags/` is staging only. See § W4.
 
 ## Runbooks
 
@@ -42,7 +47,7 @@ Five terminals, in this order. Keep each one **open and running**; do not reuse 
 | 6 | `W2` | dry-run with `--model-path checkpoints/InternVLA-N1-DualVLN --dry-run` |
 | 7 | `W2` | live: same command, remove `--dry-run` |
 
-### B. Finetuned SocialGen
+### B. Finetuned SocialGen (with mandatory rosbag)
 
 | Step | Terminal | Command |
 |------|----------|---------|
@@ -50,9 +55,47 @@ Five terminals, in this order. Keep each one **open and running**; do not reuse 
 | 3 | `S1` | **restart** the server (`Ctrl+C`, relaunch) — one agent per 5090 |
 | 4 | `W2` | dry-run with `--model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 --dry-run` |
 | 5 | `S1` | **restart** the server again before live |
-| 6 | `W2` | live: same command, remove `--dry-run` |
+| 6 | `W4` | start `ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) …` (§ W4) — **after** the dry-run |
+| 7 | `W2` | live: same command, remove `--dry-run` (bag is already rolling) |
+| 8 | `W4` | `Ctrl+C` the recorder **after** the bridge exits |
+| 9 | `A1` | `ros2 bag info`, then copy to `~/SocialGen/rosbag/` on zy (§ W4) |
 
-Switching base ↔ SocialGen **always** costs one server restart; skipping it gives `/agent/init` → HTTP 500 (OOM).
+Switching base ↔ SocialGen **always** costs one server restart; skipping it gives `/agent/init` → HTTP 500 (OOM). The dry-run consumes the single init, so step 6 is not optional.
+
+### C. SocialGen with a new prompt
+
+Identical to Runbook B — **only `--instruction` changes**. No retraining, no new weights.
+
+| Step | Terminal | Command |
+|------|----------|---------|
+| 1 | `Z1`/`C1`/`W1` | reuse if already up |
+| 2 | `S1` | `Ctrl+C` then relaunch `start_server.py` (fresh init) |
+| 3 | `W2` | dry-run with the new `--instruction` |
+| 4 | `S1` | restart again |
+| 5 | `W4` | start the recorder, tag the bag with the prompt |
+| 6 | `W2` | live with the new `--instruction` |
+| 7 | `W4` | `Ctrl+C` after the bridge exits |
+| 8 | `A1` | archive to `~/SocialGen/rosbag/` |
+
+```bash
+# W2 — dry-run first, then the same command without --dry-run
+python3 ~/internnav_w2_bridge.py \
+  --host 192.168.110.35 --port 8087 \
+  --model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 \
+  --rgb-topic /camera_head/color/image_raw \
+  --no-use-sim-time --width 640 --height 480 \
+  --instruction "Move towards the blue bin beside the door and stop in front of it." \
+  --dry-run --no-tuck --max-steps 10
+```
+
+Prompt rules that matter more than the model:
+
+- **One landmark that is visible from the start**, plus an explicit stop condition: `"Move towards the blue bin beside the door and stop in front of it."`
+- Keep the **same sentence structure** as the reference prompt ("Move towards the … and stop in front of it") — SocialGen was finetuned on it. Changing verbs is fine; changing the *kind* of goal (object vs route vs teleop) is not.
+- 6–20 words, English, no "please", no step-by-step teleop.
+- If the target is not in view at step 1, expect `-1` WAIT or a turn first; that is normal.
+
+Name the bag after the prompt so A/B comparisons stay clean: `~/bags/socialgen_$(date +%Y%m%d_%H%M%S)_bluebin`.
 
 **Domain IDs.** Chassis web keeps platform domain `0` (internal) and **外域 `77`** (multi-machine). `/chassis/v1/*` and `/cmd_vel` live on **77**. Camera + bridge + rqt must use `ROS_DOMAIN_ID=77`. Different domains ⇒ different `ros2 topic list` on the same Zenoh router — expected.
 
@@ -366,14 +409,38 @@ python3 ~/save_head_rgb.py --out /tmp/w2_head_rgb.png
 
 ---
 
-## W4 — rosbag (record a run for debugging)
+## W4 — rosbag (record every SocialGen episode)
 
-Use this when the base **moves** but misses the goal: the bag stores RGB + `/cmd_vel` + odometry on one clock, so you can see what the policy actually got.
+### What a rosbag actually is
 
-**Separate SSH (4th session).** Same env as W2 (domain 77). Check available storage first:
+A rosbag is ROS 2's recording format. `ros2 bag record` subscribes to the topics you name and writes every message into one archive (here **MCAP**) plus a small `metadata.yaml` index; each message keeps its own receive timestamp, so all channels share a single clock. `ros2 bag play` republishes them at the original timing. The bag is **passive observation** — InternNav, the bridge, and the chassis behave exactly as they would without it.
+
+For a SocialGen episode a bag answers two questions at once:
+
+- **What did the policy see?** — `/camera_head/color/image_raw` (raw 10 Hz stream) and `/internnav/observation` (the exact resized frame handed to the model).
+- **What did it decide, and did the base obey?** — `/internnav/step` + `/internnav/action` (model output), `/cmd_vel` (motion actually commanded), `/chassis/v1/odometry` (whether the base really moved).
+
+### Archive policy (mandatory)
+
+**All current and future SocialGen bags live in `/home/zy/SocialGen/rosbag/` on zy.**
+
+| Rule | Detail |
+|---|---|
+| Canonical path | `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/` |
+| Directory contents | `socialgen_<stamp>_0.mcap` + `metadata.yaml` |
+| Recording host | W2-019 (only the robot publishes these topics) |
+| W2 `~/bags` | **staging only** — transfer to zy right after the run, then delete |
+| Retention | Never overwrite or reuse a timestamp; one directory per episode |
+| Reference episode | `socialgen_20261125_161538` — 81.4 s, 2.1 GiB, 12 model steps, ended in STOP |
+
+Naming: `socialgen_<timestamp>` for the finetune, `base_<timestamp>` for the original DualVLN. Add a suffix when comparing prompts, e.g. `socialgen_20261125_161538_chairB`.
+
+### Terminal and environment
+
+**Separate SSH (4th session, `W4`).** Same env as W2 (domain 77). Check storage first — a 3-minute episode is ≈5 GB:
 
 ```bash
-ros2 bag list storage          # expect sqlite3
+ros2 bag list storage          # expect mcap / sqlite3
 df -h ~                         # need several GB free
 ros2 topic list | grep image_raw
 ```
@@ -386,11 +453,11 @@ On W2 there is **no** `/compressed` topic (the Orbbec `compressed_pub` plugin fa
 | 180 s | 5.0 GB |
 | 480 s | 13.3 GB |
 
-Cap **both** size and duration (`Ctrl+C` is the real stop, these are just guards):
+Cap **both** size and duration (`Ctrl+C` is the real stop, these are just guards). Record into a staging dir named `socialgen_*` so the transfer step matches the archive policy:
 
 ```bash
 mkdir -p ~/bags
-ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
+ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) \
   --max-bag-size 3000000000 \
   --max-bag-duration 180 \
   /camera_head/color/image_raw \
@@ -416,17 +483,18 @@ Drop `/tf /tf_static` if you only need frames + commands. Never use `-a`: it pul
 
 **The model does not consume 10 Hz.** The bridge is synchronous: one frame → one HTTP `/step` → one action → motion → repeat. Model input rate = `1 / (infer_s + action_duration + step_pause)`. With `infer_s ≈ 0.3 s` and a 0.85 s turn that is **~0.9 Hz**; with `infer_s ≈ 3.9 s` it falls to **~0.2 Hz**. About 90 % of camera frames are **never seen** — only the newest frame is taken at each step.
 
-`/internnav/rate` makes that measurable from the bag, and `/internnav/observation` proves exactly which frame was used. Read the last values with:
+`/internnav/rate` makes that measurable from the bag, and `/internnav/observation` proves exactly which frame was used. Read the last values with (quote the path — an unquoted `~/bags/socialgen_*` expands to several directories and every bag tool then fails with `unrecognized arguments`):
 
 ```bash
-ros2 bag play ~/bags/run_* --topics /internnav/rate &
+BAG=~/bags/socialgen_20261125_161538
+ros2 bag play "$BAG" --topics /internnav/rate &
 ros2 topic echo /internnav/rate --once
 ```
 
 To dump the whole step table (action + infer time + per-step rate):
 
 ```bash
-ros2 bag play ~/bags/run_* --topics /internnav/step &
+ros2 bag play "$BAG" --topics /internnav/step &
 ros2 topic echo /internnav/step
 ```
 
@@ -435,7 +503,7 @@ Then the bridge runs. If it fails at `/agent/init` with **HTTP 500**, that is al
 Order: **start the bag → start the bridge → run → stop the bridge → `Ctrl+C` the bag.** Then:
 
 ```bash
-ros2 bag info ~/bags/run_*
+ros2 bag info "$BAG"
 ```
 
 `Could not find metadata in bag directory` while recording is still running is **normal** — `metadata.yaml` is only written on close. Stop the recorder first.
@@ -443,7 +511,7 @@ ros2 bag info ~/bags/run_*
 Sanity check that the run actually commanded motion: `/cmd_vel` should have **hundreds** of messages. A count of 2 means the bridge died at init and never entered the step loop.
 
 ```bash
-ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # eyeball frames
+ros2 bag play "$BAG" --topics /camera_head/color/image_raw   # eyeball frames
 ```
 
 **`Could not find metadata in bag directory`** means you queried a bag that is **still recording** (or was killed). `metadata.yaml` is written only on clean shutdown. Either `Ctrl+C` the `ros2 bag record` terminal, or stop it by PID:
@@ -452,10 +520,30 @@ ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # eyeball fra
 pgrep -af 'ros2 bag record'
 kill -INT <PID>          # SIGINT = same as Ctrl+C, flushes and writes metadata
 sleep 5
-ros2 bag info ~/bags/run_*
+ros2 bag info "$BAG"
 ```
 
 Never `kill -9` a recorder — the bag is left unreadable.
+
+### A1 — Archive the episode (do this immediately after every run)
+
+The bag is only finished once the recorder is closed. Copy it to the canonical SocialGen archive on **zy** (run this in a **zy** shell, not inside the W2 SSH):
+
+```bash
+mkdir -p ~/SocialGen/rosbag
+scp -r fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
+rsync -a --info=progress2 fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
+```
+
+Use either `scp` (`-r` is required — the bag is a directory) or `rsync`. Then verify and clear the W2 staging copy:
+
+```bash
+# on zy
+ros2 bag info ~/SocialGen/rosbag/socialgen_20261125_161538 | head -8
+
+# on W2 — only after the copy is verified
+rm -rf ~/bags/socialgen_20261125_161538
+```
 
 Reading the result:
 
@@ -466,7 +554,23 @@ Reading the result:
 | `action = 0` very early | premature STOP |
 | only `angular.z` flips sign | spinning in place |
 
-Keep one bag per variant (base, SocialGen, prompt A/B), then move it off W2 with `scp`.
+Keep one bag per variant (base, SocialGen, prompt A/B) — every one of them ends up in `~/SocialGen/rosbag/`.
+
+### Analysis helpers (`internnav_w2/scripts/`)
+
+Run these on W2 with the **system** Python (needs `rosbag2_py` + `cv2`), never the InternNav venv:
+
+```bash
+BAG=~/bags/socialgen_20261125_161538
+python3 ~/bag_frames.py "$BAG" --every 4.0 --limit 30 -o /tmp/sg_frames --sheet /tmp/sg_sheet.png
+python3 ~/bag_actions.py "$BAG" --min-seg 0.15 --csv /tmp/sg_actions.csv
+```
+
+Copy the outputs to zy alongside the bag (they are small):
+
+```bash
+rsync -a fiveages@192.168.110.69:'/tmp/sg_frames' fiveages@192.168.110.69:'/tmp/sg_sheet.png' fiveages@192.168.110.69:'/tmp/sg_actions.csv' ~/SocialGen/rosbag/socialgen_20261125_161538_review/
+```
 
 ---
 
