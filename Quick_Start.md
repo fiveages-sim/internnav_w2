@@ -566,7 +566,10 @@ python3 ~/bag_actions.py "$BAG" --min-seg 0.15 --csv /tmp/sg_actions.csv
 
 ```bash
 mkdir -p ~/SocialGen/rosbag/socialgen_20261125_161538_review
-rsync -a fiveages@192.168.110.69:'/tmp/sg_frames' fiveages@192.168.110.69:'/tmp/sg_sheet.png' fiveages@192.168.110.69:'/tmp/sg_actions.csv' ~/SocialGen/rosbag/socialgen_20261125_161538_review/
+scp -r fiveages@192.168.110.69:'/tmp/sg_frames' \
+       fiveages@192.168.110.69:'/tmp/sg_sheet.png' \
+       fiveages@192.168.110.69:'/tmp/sg_actions.csv' \
+       ~/SocialGen/rosbag/socialgen_20261125_161538_review/
 ```
 
 ---
