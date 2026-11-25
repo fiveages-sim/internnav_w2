@@ -29,7 +29,7 @@ Two `rmw_zenohd` instances on 7447 will fail or split the graph. Camera launch s
 
 **Cause (W2-019 AMR).** Camera usually runs with `ROS_DOMAIN_ID=0`. The chassis web **参数配置 → 外域 ROS_DOMAIN_ID** is often `77`: on that domain the chassis (Zenoh client of `6.6.6.100:7447`) exposes `/chassis/v1/*` and `/cmd_vel`. Same Zenoh router, **different domain IDs** → two topic lists. Selecting **自动模式** enables control but does not change domains.
 
-**Fix (required for InternNav live).** Put the chassis ROS nodes on the **same** Zenoh router as W2 (`tcp/192.168.110.69:7447` or wired `tcp/6.6.6.100:7447`), then re-check:
+**Fix (required for InternNav live).** Confirm W2 actually has the IP the web uses (`ip -4 addr`). If `6.6.6.100` is missing (Wi‑Fi-only), set **参数配置 → 上肢 Zenoh Router IP** to **`192.168.110.69`**, keep port `7447` and 外域 `77`, Apply, then **自动模式**. Put the chassis ROS nodes on that same Zenoh router, then re-check:
 
 ```bash
 # On W2 (Zenoh env, router already running)

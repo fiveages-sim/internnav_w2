@@ -30,7 +30,7 @@ Linkhou `s2_chassis_ws` 由底盘联调负责人维护。**除非对方要求，
 **原因（W2-019 AMR）。** 相机通常用 `ROS_DOMAIN_ID=0`。网页 **参数配置 → 外域 ROS_DOMAIN_ID** 常为 `77`：底盘以 Zenoh client 连 `6.6.6.100:7447`，在该域暴露 `/chassis/v1/*` 与 `/cmd_vel`。同一 Zenoh router、**不同 domain** → 两套话题。选 **自动模式** 只开控制，不改 domain。
 
 
-**修复（InternNav live 必需）。** 让底盘 ROS 节点加入与 W2 相同的 Zenoh router（`tcp/192.168.110.69:7447` 或有线 `tcp/6.6.6.100:7447`），再检查：
+**修复（InternNav live 必需）。** 先确认 W2 真实有网页填的 IP（`ip -4 addr`）。若没有 `6.6.6.100`（仅 Wi‑Fi），在 **参数配置 → 上肢 Zenoh Router IP** 改成 **`192.168.110.69`**，端口 `7447`、外域 `77`，应用后再点 **自动模式**。让底盘 ROS 节点加入该 Zenoh router，再检查：
 
 ```bash
 ros2 topic list | grep -E 'cmd_vel|chassis|camera_head'

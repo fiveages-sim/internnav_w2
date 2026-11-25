@@ -456,7 +456,7 @@ def main() -> None:
     spin_thread.start()
 
     try:
-        node.get_logger().info("Waiting for /head_camera/rgb …")
+        node.get_logger().info(f"Waiting for {args.rgb_topic} …")
         node.wait_for_rgb(timeout_s=45.0)
         node.tuck_arms()
 
