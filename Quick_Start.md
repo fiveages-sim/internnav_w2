@@ -11,7 +11,7 @@
 | **W2** | W2-019 | `fiveages@W2-019` | 检查 / `/cmd_vel` 冒烟 / bridge |
 | **W3** | W2 NoMachine | 桌面终端 | `rqt_image_view` |
 | **W4** | W2-019 | `fiveages@W2-019` | `ros2 bag record`（SocialGen **必录**） |
-| **A1** | zy（GPU） | zy 本机 | 归档 bag → `~/SocialGen/rosbag/` |
+| **A1** | zy（GPU） | zy 本机 | 归档到 `~/SocialGen/rosbag/SocialGen_<N>_data/` |
 
 Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停。`--no-tuck`（**禁止** `--tuck-body`）。**只**跑一个 `rmw_zenohd` — 在底盘接入前于 W2 启动。
 
@@ -27,11 +27,11 @@ Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停
 | 4 | `W1` | W2 SSH ② | Orbbec 头部相机 launch | 是 |
 | 5 | `W2` | W2 SSH ③ | 检查 → 冒烟 → **bridge（dry-run / live）** | 是，跑车期间 |
 | 6 | `W4` | W2 SSH ④ | `ros2 bag record`（**每次 SocialGen 运行必录**） | bridge 前开、bridge 退出后停 |
-| 7 | `A1` | **zy** 终端 | 归档 bag + 分析结果 → `~/SocialGen/rosbag/` | 每次运行结束后 |
+| 7 | `A1` | **zy** 终端 | 归 bag + 分析结果到 `~/SocialGen/rosbag/SocialGen_<N>_data/` | 每次运行结束后 |
 
 `S1` 必须是**你自己的**终端，不要用编辑器托管的后台终端——那个 shell 一关，服务端就死，W2 会报 `Connection refused`。
 
-**bag 归档位置：** 所有 SocialGen bag 归档到 **zy** 的 `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/`。W2 上的 `~/bags/` 只是中转目录。详见 § W4。
+**数据归档位置：** 每次 SocialGen 实验归档到 **zy** 的 `/home/zy/SocialGen/rosbag/SocialGen_<N>_data/`（bag + `analysis/` + 视频）。W2 上的 `~/bags/` 只是中转目录。详见 § W4。
 
 ## 运行手册
 
@@ -58,7 +58,7 @@ Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停
 | 6 | `W4` | dry-run **之后**才开始录制 `ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) …`（§ W4） |
 | 7 | `W2` | live：同一命令去掉 `--dry-run`（此时 bag 已在录） |
 | 8 | `W4` | bridge 退出**之后**再 `Ctrl+C` 停录制 |
-| 9 | `A1` | `ros2 bag info` 校验后拷到 zy 的 `~/SocialGen/rosbag/`（§ W4） |
+| 9 | `A1` | `ros2 bag info` 校验后拷进 zy 的 `~/SocialGen/rosbag/SocialGen_<N>_data/`（§ W4） |
 
 基座 ↔ SocialGen 切换**一定**要重启服务端；跳过就会 `/agent/init` → HTTP 500（OOM）。dry-run 已经用掉那唯一一次 init，所以第 6 步不能省。
 
@@ -75,7 +75,7 @@ Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停
 | 5 | `W4` | 开始录制，bag 名带指令标签 |
 | 6 | `W2` | 用新 `--instruction` 跑 live |
 | 7 | `W4` | bridge 退出后 `Ctrl+C` |
-| 8 | `A1` | 归档到 `~/SocialGen/rosbag/` |
+| 8 | `A1` | 归档到 `~/SocialGen/rosbag/SocialGen_<N>_data/` |
 
 ```bash
 # W2 —— 先 dry-run，再去掉 --dry-run 跑同一条命令
@@ -433,16 +433,26 @@ rosbag 是 ROS 2 的录制格式。`ros2 bag record` 订阅指定话题，把每
 
 ### 归档规则（强制）
 
-**所有当前与将来的 SocialGen bag 都放在 zy 的 `/home/zy/SocialGen/rosbag/`。**
+**所有当前与将来的 SocialGen 数据都放在 zy 的 `/home/zy/SocialGen/rosbag/` 下**，一个实验一个数据包：
+
+```
+/home/zy/SocialGen/rosbag/
+└── SocialGen_<N>_data/            # 一个实验一个数据包
+    ├── <type>_<YYYYmmdd_HHMMSS>/  # bag 本体（mcap + metadata.yaml）
+    ├── analysis/                  # model_steps.csv、cmd_vel_actions.csv、接触表、frames/
+    └── <name>.mp4                 # 头部位姿相机视频（如果录了）
+```
 
 | 规则 | 说明 |
 |---|---|
-| 固定路径 | `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/` |
-| 目录内容 | `socialgen_<stamp>_0.mcap` + `metadata.yaml` |
+| 归档根目录 | `/home/zy/SocialGen/rosbag/` |
+| 数据包 | `SocialGen_<N>_data/`——`SocialGen_1_data` 存放已归档的那次参考 episode |
+| 包内 bag | `<type>_<YYYYmmdd_HHMMSS>/`，内含 `.mcap` + `metadata.yaml` |
+| 包内分析 | `analysis/`——CSV、接触表、`frames/` |
 | 录制主机 | W2-019（只有机器人会发布这些话题） |
 | W2 的 `~/bags` | **仅中转**——跑完立刻拷到 zy，然后删除 |
-| 保留策略 | 时间戳不复用、不覆盖；一次运行一个目录 |
-| 参考样例 | `socialgen_20261125_161538`——81.4 s，2.1 GiB，12 个模型步，以 STOP 结束 |
+| 保留策略 | 时间戳不复用、不覆盖；一次 episode 一个 bag |
+| 参考样例 | `SocialGen_1_data/socialgen_20261125_161538`——81.4 s，2.1 GiB，12 个模型步，以 STOP 结束 |
 
 命名：微调模型用 `socialgen_<timestamp>`，原版用 `base_<timestamp>`；对比指令时加后缀，如 `socialgen_20261125_161538_chairB`。
 
@@ -533,23 +543,22 @@ ros2 bag info "$BAG"
 
 ### A1 — 归档（每次运行结束立刻做）
 
-录制进程关闭后 bag 才算完整。把它拷到 zy 上的 SocialGen 固定归档目录（在 **zy** 的 shell 里执行，不要在 W2 的 SSH 里）：
+录制进程关闭后 bag 才算完整。把它拷进**该实验的数据包**（在 **zy** 的 shell 里执行，不要在 W2 的 SSH 里）：
 
 ```bash
-mkdir -p ~/SocialGen/rosbag
-scp -r fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
-# 或断点续传：
-rsync -a --info=progress2 fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
+PKG=~/SocialGen/rosbag/SocialGen_2_data      # 下一次实验
+mkdir -p "$PKG"
+scp -r fiveages@192.168.110.69:'~/bags/socialgen_20261125_211910_bluebin' "$PKG/"
 ```
 
-`scp` 必须带 `-r`（bag 是目录）。然后校验，并清理 W2 上的中转副本：
+`-r` 必须带（bag 是目录）。然后校验，并清理 W2 上的中转副本：
 
 ```bash
 # zy
-ros2 bag info ~/SocialGen/rosbag/socialgen_20261125_161538 | head -8
+ros2 bag info "$PKG/socialgen_20261125_211910_bluebin" | head -8
 
 # W2 —— 确认拷贝无误后再删
-rm -rf ~/bags/socialgen_20261125_161538
+rm -rf ~/bags/socialgen_20261125_211910_bluebin
 ```
 
 结果怎么读：
@@ -561,26 +570,27 @@ rm -rf ~/bags/socialgen_20261125_161538
 | `action = 0` 出现过早 | 过早 STOP |
 | 只有 `angular.z` 反复变号 | 原地打转 |
 
-每种变体（基座、SocialGen、指令 A/B）各留一个 bag，**全部**归档到 `~/SocialGen/rosbag/`。
+每种变体（基座、SocialGen、指令 A/B）各留一个 bag，各自放进独立的 `SocialGen_<N>_data` 数据包。
 
 ### 分析工具（`internnav_w2/scripts/`）
 
 在 W2 上用**系统 Python** 跑（需要 `rosbag2_py` + `cv2`），不要用 InternNav venv：
 
 ```bash
-BAG=~/bags/socialgen_20261125_161538
+BAG=~/bags/socialgen_20261125_211910_bluebin
 python3 ~/bag_frames.py "$BAG" --every 4.0 --limit 30 -o /tmp/sg_frames --sheet /tmp/sg_sheet.png
 python3 ~/bag_actions.py "$BAG" --min-seg 0.15 --csv /tmp/sg_actions.csv
 ```
 
-再把体积很小的分析结果一并拷到 zy，和 bag 放在一起：
+再把体积很小的分析结果拷进同一个数据包的 `analysis/`：
 
 ```bash
-mkdir -p ~/SocialGen/rosbag/socialgen_20261125_161538_review
+PKG=~/SocialGen/rosbag/SocialGen_2_data
+mkdir -p "$PKG/analysis"
 scp -r fiveages@192.168.110.69:'/tmp/sg_frames' \
        fiveages@192.168.110.69:'/tmp/sg_sheet.png' \
        fiveages@192.168.110.69:'/tmp/sg_actions.csv' \
-       ~/SocialGen/rosbag/socialgen_20261125_161538_review/
+       "$PKG/analysis/"
 ```
 
 ---

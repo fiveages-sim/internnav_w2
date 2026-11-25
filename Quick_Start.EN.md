@@ -11,7 +11,7 @@
 | **W2** | W2-019 | `fiveages@W2-019` | Checks / `/cmd_vel` smoke / bridge |
 | **W3** | W2 NoMachine | desktop terminal | `rqt_image_view` |
 | **W4** | W2-019 | `fiveages@W2-019` | `ros2 bag record` (**required** for SocialGen) |
-| **A1** | zy (GPU) | on zy | archive bags → `~/SocialGen/rosbag/` |
+| **A1** | zy (GPU) | on zy | archive into `~/SocialGen/rosbag/SocialGen_<N>_data/` |
 
 Dry-run and live **must** run on **W2-019**, not zy. E-stop before live. `--no-tuck` (never `--tuck-body`). **One** `rmw_zenohd` only — start on W2 before the chassis joins.
 
@@ -27,11 +27,11 @@ Seven terminals, in this order. Keep each one **open and running**; do not reuse
 | 4 | `W1` | W2 SSH #2 | Orbbec head camera launch | yes |
 | 5 | `W2` | W2 SSH #3 | checks → smoke → **bridge (dry-run / live)** | yes, while driving |
 | 6 | `W4` | W2 SSH #4 | `ros2 bag record` (**mandatory for every SocialGen episode**) | start before the bridge, stop after it exits |
-| 7 | `A1` | **zy** terminal | archive bag + review outputs → `~/SocialGen/rosbag/` | after each run |
+| 7 | `A1` | **zy** terminal | archive bag + analysis into `~/SocialGen/rosbag/SocialGen_<N>_data/` | after each run |
 
 `S1` must be your **own** terminal, not an editor-managed background shell — if that shell is closed, the server dies and W2 gets `Connection refused`.
 
-**Where bags live:** every SocialGen bag is archived on **zy** at `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/`. W2's `~/bags/` is staging only. See § W4.
+**Where data lives:** every SocialGen experiment is archived on **zy** at `/home/zy/SocialGen/rosbag/SocialGen_<N>_data/` (bag + `analysis/` + video). W2's `~/bags/` is staging only. See § W4.
 
 ## Runbooks
 
@@ -58,7 +58,7 @@ Seven terminals, in this order. Keep each one **open and running**; do not reuse
 | 6 | `W4` | start `ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) …` (§ W4) — **after** the dry-run |
 | 7 | `W2` | live: same command, remove `--dry-run` (bag is already rolling) |
 | 8 | `W4` | `Ctrl+C` the recorder **after** the bridge exits |
-| 9 | `A1` | `ros2 bag info`, then copy to `~/SocialGen/rosbag/` on zy (§ W4) |
+| 9 | `A1` | `ros2 bag info`, then copy into `~/SocialGen/rosbag/SocialGen_<N>_data/` on zy (§ W4) |
 
 Switching base ↔ SocialGen **always** costs one server restart; skipping it gives `/agent/init` → HTTP 500 (OOM). The dry-run consumes the single init, so step 6 is not optional.
 
@@ -75,7 +75,7 @@ Identical to Runbook B — **only `--instruction` changes**. No retraining, no n
 | 5 | `W4` | start the recorder, tag the bag with the prompt |
 | 6 | `W2` | live with the new `--instruction` |
 | 7 | `W4` | `Ctrl+C` after the bridge exits |
-| 8 | `A1` | archive to `~/SocialGen/rosbag/` |
+| 8 | `A1` | archive into `~/SocialGen/rosbag/SocialGen_<N>_data/` |
 
 ```bash
 # W2 — dry-run first, then the same command without --dry-run
@@ -433,16 +433,26 @@ For a SocialGen episode a bag answers two questions at once:
 
 ### Archive policy (mandatory)
 
-**All current and future SocialGen bags live in `/home/zy/SocialGen/rosbag/` on zy.**
+**All current and future SocialGen data lives under `/home/zy/SocialGen/rosbag/` on zy**, one data package per experiment:
+
+```
+/home/zy/SocialGen/rosbag/
+└── SocialGen_<N>_data/            # one package per experiment
+    ├── <type>_<YYYYmmdd_HHMMSS>/  # the bag itself (mcap + metadata.yaml)
+    ├── analysis/                  # model_steps.csv, cmd_vel_actions.csv, contact sheet, frames/
+    └── <name>.mp4                 # head-camera video, if one was taken
+```
 
 | Rule | Detail |
 |---|---|
-| Canonical path | `/home/zy/SocialGen/rosbag/socialgen_<YYYYmmdd_HHMMSS>/` |
-| Directory contents | `socialgen_<stamp>_0.mcap` + `metadata.yaml` |
+| Archive root | `/home/zy/SocialGen/rosbag/` |
+| Package | `SocialGen_<N>_data/` — `SocialGen_1_data` holds the archived reference episode |
+| Bag inside package | `<type>_<YYYYmmdd_HHMMSS>/` containing the `.mcap` + `metadata.yaml` |
+| Analysis inside package | `analysis/` — CSVs, contact sheet, `frames/` |
 | Recording host | W2-019 (only the robot publishes these topics) |
 | W2 `~/bags` | **staging only** — transfer to zy right after the run, then delete |
-| Retention | Never overwrite or reuse a timestamp; one directory per episode |
-| Reference episode | `socialgen_20261125_161538` — 81.4 s, 2.1 GiB, 12 model steps, ended in STOP |
+| Retention | Never overwrite or reuse a timestamp; one bag per episode |
+| Reference episode | `SocialGen_1_data/socialgen_20261125_161538` — 81.4 s, 2.1 GiB, 12 model steps, ended in STOP |
 
 Naming: `socialgen_<timestamp>` for the finetune, `base_<timestamp>` for the original DualVLN. Add a suffix when comparing prompts, e.g. `socialgen_20261125_161538_chairB`.
 
@@ -538,22 +548,22 @@ Never `kill -9` a recorder — the bag is left unreadable.
 
 ### A1 — Archive the episode (do this immediately after every run)
 
-The bag is only finished once the recorder is closed. Copy it to the canonical SocialGen archive on **zy** (run this in a **zy** shell, not inside the W2 SSH):
+The bag is only finished once the recorder is closed. Copy it **into the experiment's data package** on **zy** (run this in a **zy** shell, not inside the W2 SSH):
 
 ```bash
-mkdir -p ~/SocialGen/rosbag
-scp -r fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
-rsync -a --info=progress2 fiveages@192.168.110.69:'~/bags/socialgen_20261125_161538' ~/SocialGen/rosbag/
+PKG=~/SocialGen/rosbag/SocialGen_2_data      # next experiment
+mkdir -p "$PKG"
+scp -r fiveages@192.168.110.69:'~/bags/socialgen_20261125_211910_bluebin' "$PKG/"
 ```
 
-Use either `scp` (`-r` is required — the bag is a directory) or `rsync`. Then verify and clear the W2 staging copy:
+`-r` is required — the bag is a directory. Then verify and clear the W2 staging copy:
 
 ```bash
 # on zy
-ros2 bag info ~/SocialGen/rosbag/socialgen_20261125_161538 | head -8
+ros2 bag info "$PKG/socialgen_20261125_211910_bluebin" | head -8
 
 # on W2 — only after the copy is verified
-rm -rf ~/bags/socialgen_20261125_161538
+rm -rf ~/bags/socialgen_20261125_211910_bluebin
 ```
 
 Reading the result:
@@ -565,26 +575,27 @@ Reading the result:
 | `action = 0` very early | premature STOP |
 | only `angular.z` flips sign | spinning in place |
 
-Keep one bag per variant (base, SocialGen, prompt A/B) — every one of them ends up in `~/SocialGen/rosbag/`.
+Keep one bag per variant (base, SocialGen, prompt A/B), each inside its own `SocialGen_<N>_data` package.
 
 ### Analysis helpers (`internnav_w2/scripts/`)
 
 Run these on W2 with the **system** Python (needs `rosbag2_py` + `cv2`), never the InternNav venv:
 
 ```bash
-BAG=~/bags/socialgen_20261125_161538
+BAG=~/bags/socialgen_20261125_211910_bluebin
 python3 ~/bag_frames.py "$BAG" --every 4.0 --limit 30 -o /tmp/sg_frames --sheet /tmp/sg_sheet.png
 python3 ~/bag_actions.py "$BAG" --min-seg 0.15 --csv /tmp/sg_actions.csv
 ```
 
-Copy the outputs to zy alongside the bag (they are small):
+Copy the outputs into `analysis/` of the same package:
 
 ```bash
-mkdir -p ~/SocialGen/rosbag/socialgen_20261125_161538_review
+PKG=~/SocialGen/rosbag/SocialGen_2_data
+mkdir -p "$PKG/analysis"
 scp -r fiveages@192.168.110.69:'/tmp/sg_frames' \
        fiveages@192.168.110.69:'/tmp/sg_sheet.png' \
        fiveages@192.168.110.69:'/tmp/sg_actions.csv' \
-       ~/SocialGen/rosbag/socialgen_20261125_161538_review/
+       "$PKG/analysis/"
 ```
 
 ---
