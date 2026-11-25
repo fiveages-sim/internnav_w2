@@ -32,8 +32,12 @@ Do **not** run DualVLN on W2 (onboard GPU VRAM is insufficient).
 
 | Path | Description |
 |------|-------------|
-| `scripts/internnav_w2_bridge.py` | W2 RGB → DualVLN HTTP → optional `/cmd_vel` |
+| `scripts/internnav_w2_bridge.py` | W2 RGB → DualVLN HTTP → optional `/cmd_vel`; also publishes `/internnav/{action,step,observation,rate}` for rosbag capture |
 | `scripts/save_head_rgb.py` | Save one head RGB frame without a GUI |
+| `scripts/bag_frames.py` | Extract frames / build a contact sheet from a rosbag |
+| `scripts/bag_actions.py` | Recover the action sequence from `/cmd_vel`, with CSV export |
+
+**rosbag archive:** every SocialGen bag is archived on zy at `~/SocialGen/rosbag/` (W2 `~/bags/` is staging only). Workflow: `Quick_Start.md` § W4.
 
 Copy the bridge onto the IPC once:
 

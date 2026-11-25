@@ -32,8 +32,12 @@ Zenoh **router** 在 W2-019（`rmw_zenohd`）；底盘 Distrobox 是该 W2 route
 
 | 路径 | 说明 |
 |------|------|
-| `scripts/internnav_w2_bridge.py` | W2 RGB → DualVLN HTTP → 可选 `/cmd_vel` |
+| `scripts/internnav_w2_bridge.py` | W2 RGB → DualVLN HTTP → 可选 `/cmd_vel`；同时发布 `/internnav/{action,step,observation,rate}` 供 rosbag 记录 |
 | `scripts/save_head_rgb.py` | 无 GUI 保存一帧头部 RGB |
+| `scripts/bag_frames.py` | 从 rosbag 抽帧 / 生成拼图 |
+| `scripts/bag_actions.py` | 从 `/cmd_vel` 反推动作序列并导出 CSV |
+
+**rosbag 归档：** 所有 SocialGen bag 统一归档在 zy 的 `~/SocialGen/rosbag/`（W2 的 `~/bags/` 只作中转）。流程见 `Quick_Start.md` § W4。
 
 将 bridge 拷到工控机一次：
 
