@@ -399,6 +399,17 @@ ros2 bag info ~/bags/run_*
 ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # eyeball frames
 ```
 
+**`Could not find metadata in bag directory`** means you queried a bag that is **still recording** (or was killed). `metadata.yaml` is written only on clean shutdown. Either `Ctrl+C` the `ros2 bag record` terminal, or stop it by PID:
+
+```bash
+pgrep -af 'ros2 bag record'
+kill -INT <PID>          # SIGINT = same as Ctrl+C, flushes and writes metadata
+sleep 5
+ros2 bag info ~/bags/run_*
+```
+
+Never `kill -9` a recorder — the bag is left unreadable.
+
 Reading the result:
 
 | Observation | Meaning |

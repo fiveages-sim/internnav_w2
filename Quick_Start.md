@@ -399,6 +399,17 @@ ros2 bag info ~/bags/run_*
 ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # 看帧
 ```
 
+**`Could not find metadata in bag directory`** 说明你在查一个**还在录制**（或被强杀）的 bag。`metadata.yaml` 只在正常停止时写入。`Ctrl+C` 那个 `ros2 bag record` 终端，或按 PID 停：
+
+```bash
+pgrep -af 'ros2 bag record'
+kill -INT <PID>          # SIGINT 等价 Ctrl+C，会落盘并写 metadata
+sleep 5
+ros2 bag info ~/bags/run_*
+```
+
+**不要** `kill -9` 录制进程——bag 会变成读不出来的残留文件。
+
 结果怎么读：
 
 | 观察 | 含义 |
