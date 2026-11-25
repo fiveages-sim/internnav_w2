@@ -189,7 +189,16 @@ cd ~/SocialNav/InternNav
 python scripts/eval/start_server.py --host 0.0.0.0 --port 8087
 ```
 
-期望 `Uvicorn running on http://0.0.0.0:8087`。zy 重启后必须重起。5090 上约一个 agent 占满卡——切换模型或 `/agent/init` 返回 **500** 时重启。
+期望 `Uvicorn running on http://0.0.0.0:8087`。zy 重启后必须重起。
+
+**`/agent/init` 会无条件重新从磁盘加载模型**——即使同一个模型已经在显存里。所以规则是**每个服务端进程只 init 一次**：每次 dry-run / live 之前都要重启 `start_server.py`，不只是切换模型时。代码里没有卸载路由（`internnav/utils/comm_utils/server.py` 中 `# TODO: Add stop server route`）。同一进程第二次 init 会返回 **HTTP 500**（`torch.OutOfMemoryError`），因为第一个 agent 仍占着 32 GB 卡里的约 20–30 GB。
+
+怀疑机器人之前，先这样判断：
+
+```bash
+nvidia-smi --query-compute-apps=pid,used_memory --format=csv
+# 某个 PID 占约 30 GB = 残留 agent，重启服务端
+```
 
 **`[Errno 98] address already in use`** 表示已有旧服务端占着 8087。查看并杀掉：
 
@@ -396,6 +405,13 @@ ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
 
 ```bash
 ros2 bag info ~/bags/run_*
+```
+
+录制还在跑时 `Could not find metadata in bag directory` 是**正常现象**——`metadata.yaml` 只在关闭时写入。先停录制再看。
+
+还要确认这一趟真的下发过运动指令：`/cmd_vel` 应有**数百条**。若只有 2 条，说明 bridge 在 init 就挂了、根本没进 step 循环。
+
+```bash
 ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # 看帧
 ```
 

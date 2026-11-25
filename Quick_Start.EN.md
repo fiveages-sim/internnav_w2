@@ -189,7 +189,16 @@ cd ~/SocialNav/InternNav
 python scripts/eval/start_server.py --host 0.0.0.0 --port 8087
 ```
 
-Expect `Uvicorn running on http://0.0.0.0:8087`. After a zy reboot, always restart this. One agent ≈ fills a 5090 — restart when switching models or if `/agent/init` returns **500**.
+Expect `Uvicorn running on http://0.0.0.0:8087`. After a zy reboot, always restart this.
+
+**`/agent/init` reloads the model from disk unconditionally** — even for a model already in memory. So the rule is **one init per server process**: restart `start_server.py` before *every* dry-run or live run, not only when switching models. There is no unload route (`# TODO: Add stop server route` in `internnav/utils/comm_utils/server.py`). A second init on the same process returns **HTTP 500** (`torch.OutOfMemoryError`) because the first agent still holds ~20–30 GB of the 32 GB card.
+
+Quick diagnosis before blaming the robot:
+
+```bash
+nvidia-smi --query-compute-apps=pid,used_memory --format=csv
+# one PID with ~30 GB = a stale agent; restart the server
+```
 
 **`[Errno 98] address already in use`** means an older server still owns 8087. Check who, then kill it:
 
@@ -392,10 +401,19 @@ ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
 
 Drop `/tf /tf_static` if you only need frames + commands. Never use `-a`: it pulls in LiDAR and multiplies the size.
 
+Then the bridge runs. If it fails at `/agent/init` with **HTTP 500**, that is almost always a stale agent on the GPU — restart `S1` (see § S1) and rerun. Do not debug the chassis or the bag.
+
 Order: **start the bag → start the bridge → run → stop the bridge → `Ctrl+C` the bag.** Then:
 
 ```bash
 ros2 bag info ~/bags/run_*
+```
+
+`Could not find metadata in bag directory` while recording is still running is **normal** — `metadata.yaml` is only written on close. Stop the recorder first.
+
+Sanity check that the run actually commanded motion: `/cmd_vel` should have **hundreds** of messages. A count of 2 means the bridge died at init and never entered the step loop.
+
+```bash
 ros2 bag play ~/bags/run_* --topics /camera_head/color/image_raw   # eyeball frames
 ```
 
