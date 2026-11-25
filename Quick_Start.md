@@ -369,17 +369,28 @@ df -h ~                         # 需数 GB 空闲
 ros2 topic list | grep image_raw
 ```
 
-`1280x720` 原始 RGB 约 27 MB/s——绝不要无上限地录。限制体积：
+W2 上**没有** `/compressed` 话题（Orbbec 的 `compressed_pub` 插件加载失败），也没装 `topic_tools`，所以只能录原始 RGB 并限制体积。`1280x720` 原始 RGB = **2.76 MB/帧 → 27.6 MB/s**（10 Hz）：
+
+| 时长 | 原始体积 |
+|---|---|
+| 60 s | 1.7 GB |
+| 180 s | 5.0 GB |
+| 480 s | 13.3 GB |
+
+体积和时长**都要**设上限（真正的停止还是 `Ctrl+C`，这两个只是保险）：
 
 ```bash
 mkdir -p ~/bags
 ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
-  --max-bag-size 5000000000 \
+  --max-bag-size 3000000000 \
+  --max-bag-duration 180 \
   /camera_head/color/image_raw \
   /cmd_vel \
   /chassis/v1/odometry \
   /tf /tf_static
 ```
+
+只要画面和指令就去掉 `/tf /tf_static`。绝不要用 `-a`：会把雷达也录进去，体积成倍膨胀。
 
 顺序：**先开 bag → 再起 bridge → 跑车 → 停 bridge → `Ctrl+C` 停 bag。** 然后：
 

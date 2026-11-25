@@ -369,17 +369,28 @@ df -h ~                         # need several GB free
 ros2 topic list | grep image_raw
 ```
 
-Raw `1280x720` RGB is ~27 MB/s — never record it unbounded. Cap the size:
+On W2 there is **no** `/compressed` topic (the Orbbec `compressed_pub` plugin fails to load) and `topic_tools` is **not** installed, so you must record raw RGB and cap it. Raw `1280x720` RGB = **2.76 MB/frame → 27.6 MB/s** at 10 Hz:
+
+| Run length | Raw size |
+|---|---|
+| 60 s | 1.7 GB |
+| 180 s | 5.0 GB |
+| 480 s | 13.3 GB |
+
+Cap **both** size and duration (`Ctrl+C` is the real stop, these are just guards):
 
 ```bash
 mkdir -p ~/bags
 ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
-  --max-bag-size 5000000000 \
+  --max-bag-size 3000000000 \
+  --max-bag-duration 180 \
   /camera_head/color/image_raw \
   /cmd_vel \
   /chassis/v1/odometry \
   /tf /tf_static
 ```
+
+Drop `/tf /tf_static` if you only need frames + commands. Never use `-a`: it pulls in LiDAR and multiplies the size.
 
 Order: **start the bag → start the bridge → run → stop the bridge → `Ctrl+C` the bag.** Then:
 
