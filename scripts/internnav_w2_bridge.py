@@ -43,7 +43,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image, JointState
-from std_msgs.msg import Int32
+from std_msgs.msg import Int32, String
 
 # OCS2 home_1 (same numbers as detect_apple.py / fa-w2-description common.yaml).
 _ARM_HOME: Dict[str, float] = {
@@ -164,10 +164,26 @@ class W2InternNavBridge(Node):
         self._latest_rgb: Optional[np.ndarray] = None
         self._latest_js: Optional[JointState] = None
         self._frames = 0
+        self._cam_times: list = []      # arrival times of recent camera frames
+        self._cam_msg: Optional[Any] = None  # latest raw Image for re-publishing
+        self._step_index = 0
+        self._last_step_t: Optional[float] = None
+        self._step_intervals: list = []
 
         self._cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
         self._fsm_pub = self.create_publisher(Int32, "/fsm_command", 10)
         self._joint_cmd_pub = self.create_publisher(JointState, "/isaac/joint_command", 10)
+
+        # --- Observability topics: record these in rosbag to reconstruct the run.
+        # /internnav/action      Int32   the discrete action code from the model
+        # /internnav/step        String  JSON per step: index, infer_s, action, raw
+        # /internnav/observation Image   the exact RGB frame sent to the model
+        # /internnav/rate        String  JSON: model input rate + camera rate
+        self._act_pub = self.create_publisher(Int32, "/internnav/action", 10)
+        self._step_pub = self.create_publisher(String, "/internnav/step", 10)
+        self._obs_pub = self.create_publisher(Image, "/internnav/observation", 10)
+        self._rate_pub = self.create_publisher(String, "/internnav/rate", 10)
+
         self.create_subscription(Image, rgb_topic, self._on_image, _qos())
         self.create_subscription(JointState, "/isaac/joint_states", self._on_js, _qos())
         self.create_subscription(JointState, "/joint_states", self._on_js, _qos())
@@ -197,9 +213,92 @@ class W2InternNavBridge(Node):
             import cv2
 
             rgb = cv2.resize(rgb, (self._width, self._height), interpolation=cv2.INTER_AREA)
+            # republish the *resized* frame so the bag matches what the model received
+            out = Image()
+            out.header = msg.header
+            out.height, out.width = rgb.shape[:2]
+            out.encoding = 'bgr8'
+            out.is_bigendian = 0
+            out.step = out.width * 3
+            out.data = np.ascontiguousarray(rgb).tobytes()
+        else:
+            out = msg
         with self._lock:
             self._latest_rgb = rgb
             self._frames += 1
+            self._cam_msg = out
+            self._cam_times.append(time.time())
+            if len(self._cam_times) > 60:
+                del self._cam_times[:-60]
+
+    def publish_observation(self) -> None:
+        """Republish the exact frame handed to the model (call right before agent.step)."""
+        with self._lock:
+            msg = getattr(self, '_cam_msg', None)
+        if msg is not None:
+            try:
+                self._obs_pub.publish(msg)
+            except Exception:
+                pass
+
+    def camera_rate_hz(self) -> float:
+        with self._lock:
+            times = list(self._cam_times)
+        if len(times) < 2:
+            return 0.0
+        span = times[-1] - times[0]
+        return (len(times) - 1) / span if span > 0 else 0.0
+
+    def model_rate_hz(self) -> float:
+        if len(self._step_intervals) < 2:
+            return 0.0
+        span = sum(self._step_intervals[-20:])
+        n = len(self._step_intervals[-20:])
+        return n / span if span > 0 else 0.0
+
+    def report_step(self, step_index: int, infer_s: float, action: int,
+                    raw: Any, name: str) -> None:
+        """Publish the model's decision so rosbag captures it explicitly."""
+        self._step_index = step_index
+        now = time.time()
+        if self._last_step_t is not None:
+            self._step_intervals.append(now - self._last_step_t)
+            if len(self._step_intervals) > 200:
+                del self._step_intervals[:-200]
+        self._last_step_t = now
+
+        act = Int32()
+        act.data = int(action)
+        self._act_pub.publish(act)
+
+        payload = {
+            'step': step_index,
+            'infer_s': round(float(infer_s), 4),
+            'action': int(action),
+            'action_name': name,
+            'raw': raw,
+            'model_hz': round(self.model_rate_hz(), 3),
+            'camera_hz': round(self.camera_rate_hz(), 2),
+            'camera_frames_seen': self._frames,
+            't': round(now, 3),
+        }
+        s = String()
+        s.data = json.dumps(payload, default=str)
+        self._step_pub.publish(s)
+
+    def publish_rate(self) -> None:
+        mh = self.model_rate_hz()
+        ch = self.camera_rate_hz()
+        payload = {
+            'model_hz': round(mh, 3),
+            'camera_hz': round(ch, 2),
+            'camera_frames_seen': self._frames,
+            'model_steps': self._step_index,
+            'note': 'model consumes one frame per step (synchronous); camera publishes independently',
+        }
+        s = String()
+        s.data = json.dumps(payload)
+        self._rate_pub.publish(s)
 
     def _on_js(self, msg: JointState) -> None:
         if msg.name and msg.position:
@@ -211,6 +310,9 @@ class W2InternNavBridge(Node):
                 f"No {self._rgb_topic} yet. Same RMW/DOMAIN as the camera; "
                 "on Isaac, Play must be ON."
             )
+            return
+        # 1 Hz rate heartbeat, also captured by rosbag on /internnav/rate
+        self.publish_rate()
 
     def wait_for_rgb(self, timeout_s: float = 30.0) -> np.ndarray:
         t0 = time.time()
@@ -473,13 +575,16 @@ def main() -> None:
             if not rclpy.ok():
                 break
             obs = node.current_obs()
+            node.publish_observation()
             t0 = time.time()
             raw = agent.step([obs])
             dt = time.time() - t0
             action = parse_action(raw)
+            name = _ACTION_NAMES.get(action, f"UNKNOWN({action})")
             node.get_logger().info(
                 f"step {i + 1}/{args.max_steps}  infer={dt:.1f}s  raw={raw!r}"
             )
+            node.report_step(i + 1, dt, action, raw, name)
             node.execute_action(action)
             if action == 0:
                 node.get_logger().info("InternNav returned STOP — ending loop.")

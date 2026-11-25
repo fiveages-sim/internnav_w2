@@ -394,12 +394,38 @@ ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
   --max-bag-size 3000000000 \
   --max-bag-duration 180 \
   /camera_head/color/image_raw \
+  /internnav/observation /internnav/action /internnav/step /internnav/rate \
   /cmd_vel \
   /chassis/v1/odometry \
   /tf /tf_static
 ```
 
 只要画面和指令就去掉 `/tf /tf_static`。绝不要用 `-a`：会把雷达也录进去，体积成倍膨胀。
+
+### 各话题内容
+
+| 话题 | 类型 | 作用 |
+|------|------|------|
+| `/camera_head/color/image_raw` | `sensor_msgs/Image` | 相机原始流，10 Hz，1280×720 |
+| `/internnav/observation` | `sensor_msgs/Image` | **真正送进模型的那一帧**（缩放后 640×480），是模型输入而不是相机输出 |
+| `/internnav/action` | `std_msgs/Int32` | **模型给出的离散动作码**（0/1/2/3） |
+| `/internnav/step` | `std_msgs/String` | 每步 JSON：`step`、`infer_s`、`action`、`action_name`、`raw`、`model_hz`、`camera_hz` |
+| `/internnav/rate` | `std_msgs/String` | 1 Hz 心跳，含模型与相机实际频率 |
+| `/cmd_vel` | `geometry_msgs/Twist` | 实际下发的运动脉冲 |
+| `/chassis/v1/odometry` | `nav_msgs/Odometry` | 底盘是否真的动了 |
+
+**模型并不按 10 Hz 取图。** bridge 是同步循环：取一帧 → 一次 HTTP `/step` → 执行一个动作 → 再取帧。模型输入频率 = `1 / (infer_s + 动作时长 + step_pause)`。`infer_s ≈ 0.3 s` + 0.85 s 转向时约 **0.9 Hz**；`infer_s ≈ 3.9 s` 时降到约 **0.2 Hz**。**约 90% 的相机帧被丢弃**——每步只用最新那一帧。
+
+`/internnav/rate` 让这个频率在 bag 里可测，`/internnav/observation` 证明用的是哪一帧：
+
+```bash
+ros2 bag play ~/bags/run_* --topics /internnav/rate &
+ros2 topic echo /internnav/rate --once
+
+# 完整逐步表（动作 + 推理耗时 + 每步频率）
+ros2 bag play ~/bags/run_* --topics /internnav/step &
+ros2 topic echo /internnav/step
+```
 
 顺序：**先开 bag → 再起 bridge → 跑车 → 停 bridge → `Ctrl+C` 停 bag。** 然后：
 

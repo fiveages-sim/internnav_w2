@@ -394,12 +394,41 @@ ros2 bag record -o ~/bags/run_$(date +%Y%m%d_%H%M%S) \
   --max-bag-size 3000000000 \
   --max-bag-duration 180 \
   /camera_head/color/image_raw \
+  /internnav/observation /internnav/action /internnav/step /internnav/rate \
   /cmd_vel \
   /chassis/v1/odometry \
   /tf /tf_static
 ```
 
 Drop `/tf /tf_static` if you only need frames + commands. Never use `-a`: it pulls in LiDAR and multiplies the size.
+
+### What each topic contains
+
+| Topic | Type | Why it matters |
+|---|---|---|
+| `/camera_head/color/image_raw` | `sensor_msgs/Image` | raw camera stream, 10 Hz, 1280×720 |
+| `/internnav/observation` | `sensor_msgs/Image` | **the exact resized frame sent to the model** (640×480) — its input, not the camera's |
+| `/internnav/action` | `std_msgs/Int32` | **the discrete action code** from the model (0/1/2/3) |
+| `/internnav/step` | `std_msgs/String` | JSON per step: `step`, `infer_s`, `action`, `action_name`, `raw`, `model_hz`, `camera_hz` |
+| `/internnav/rate` | `std_msgs/String` | 1 Hz JSON heartbeat with model + camera rates |
+| `/cmd_vel` | `geometry_msgs/Twist` | the motion pulse actually commanded |
+| `/chassis/v1/odometry` | `nav_msgs/Odometry` | whether the base really moved |
+
+**The model does not consume 10 Hz.** The bridge is synchronous: one frame → one HTTP `/step` → one action → motion → repeat. Model input rate = `1 / (infer_s + action_duration + step_pause)`. With `infer_s ≈ 0.3 s` and a 0.85 s turn that is **~0.9 Hz**; with `infer_s ≈ 3.9 s` it falls to **~0.2 Hz**. About 90 % of camera frames are **never seen** — only the newest frame is taken at each step.
+
+`/internnav/rate` makes that measurable from the bag, and `/internnav/observation` proves exactly which frame was used. Read the last values with:
+
+```bash
+ros2 bag play ~/bags/run_* --topics /internnav/rate &
+ros2 topic echo /internnav/rate --once
+```
+
+To dump the whole step table (action + infer time + per-step rate):
+
+```bash
+ros2 bag play ~/bags/run_* --topics /internnav/step &
+ros2 topic echo /internnav/step
+```
 
 Then the bridge runs. If it fails at `/agent/init` with **HTTP 500**, that is almost always a stale agent on the GPU — restart `S1` (see § S1) and rerun. Do not debug the chassis or the bag.
 
