@@ -19,11 +19,24 @@ Publishes raw model I/O for rosbag / sim2real:
 
 Does **not** use the VLN-CE / Habitat discrete AgentClient path.
 
+Preprocessing (senior / DualVLN training match):
+
+  Orbbec RGB/depth arrive as 1280×720 (16:9). Direct stretch to 640×480
+  breaks aspect and is OOD. Instead:
+
+    1280×720  --center-crop-->  960×720 (4:3)  --(optional resize)-->  model
+
+  Default is crop-only (no stretch). The realworld agent then resizes the
+  4:3 frame to its ``--resize_w/h`` (typically 384×384). The same crop is
+  applied to depth. Server intrinsics must use the cropped frame
+  (cx reduced by the left crop offset).
+
 On W2-019 (system Python 3.12 + ROS Jazzy):
 
   python3 ~/internnav_w2_bridge_continuous.py \\
     --host 192.168.110.35 --port 8088 \\
     --rgb-topic /camera_head/color/image_raw \\
+    --depth-topic /camera_head/depth/image_raw \\
     --no-use-sim-time --dry-run \\
     --instruction "Find and move towards the black chair and stop in front of it."
 """
@@ -108,6 +121,45 @@ def imgmsg_to_depth_m(msg: Image) -> np.ndarray:
     depth[~np.isfinite(depth)] = 0.0
     depth[depth < 0] = 0.0
     return depth
+
+
+def center_crop_to_aspect(
+    img: np.ndarray, aspect_wh: float = 4.0 / 3.0
+) -> Tuple[np.ndarray, int, int]:
+    """Center-crop so width/height == ``aspect_wh``.
+
+    For W2 Orbbec 1280×720 (16:9) → 960×720 (4:3) with ``x0=160``.
+    Returns ``(cropped, x0, y0)``.
+    """
+    h, w = img.shape[:2]
+    if h <= 0 or w <= 0:
+        raise ValueError(f"bad image shape {img.shape}")
+    cur = w / float(h)
+    if abs(cur - aspect_wh) < 1e-3:
+        return np.ascontiguousarray(img), 0, 0
+    if cur > aspect_wh:
+        new_w = int(round(h * aspect_wh))
+        new_w = max(1, min(new_w, w))
+        x0 = (w - new_w) // 2
+        return np.ascontiguousarray(img[:, x0 : x0 + new_w]), x0, 0
+    new_h = int(round(w / aspect_wh))
+    new_h = max(1, min(new_h, h))
+    y0 = (h - new_h) // 2
+    return np.ascontiguousarray(img[y0 : y0 + new_h, :]), 0, y0
+
+
+def maybe_resize(
+    img: np.ndarray, width: int, height: int, *, nearest: bool = False
+) -> np.ndarray:
+    """Resize only when width/height are positive and differ from ``img``."""
+    if width <= 0 or height <= 0:
+        return img
+    if img.shape[1] == width and img.shape[0] == height:
+        return img
+    import cv2
+
+    interp = cv2.INTER_NEAREST if nearest else cv2.INTER_AREA
+    return cv2.resize(img, (width, height), interpolation=interp)
 
 
 def rgb_to_jpeg_bytes(rgb: np.ndarray) -> bytes:
@@ -258,11 +310,43 @@ class W2ContinuousBridge(Node):
             Odometry, opts.odom_topic, self._on_odom, _qos()
         )
 
+        self._preprocess_meta: Dict[str, Any] = {}
+        resize_s = (
+            f"{opts.width}x{opts.height}"
+            if opts.width > 0 and opts.height > 0
+            else "keep"
+        )
         self.get_logger().info(
             f"Continuous bridge: instruction={opts.instruction!r} "
             f"rgb={opts.rgb_topic} depth={opts.depth_topic or 'DUMMY'} "
+            f"crop_aspect={opts.crop_aspect if not opts.no_crop else 'OFF'} "
+            f"resize={resize_s} "
             f"server={opts.host}:{opts.port} dry_run={opts.dry_run}"
         )
+
+    def _preprocess_rgb(self, rgb: np.ndarray) -> Tuple[np.ndarray, Dict[str, Any]]:
+        meta: Dict[str, Any] = {
+            "src_hw": [int(rgb.shape[0]), int(rgb.shape[1])],
+            "crop": False,
+            "crop_xy": [0, 0],
+            "crop_hw": None,
+            "resize_wh": None,
+        }
+        if not self.opts.no_crop:
+            rgb, x0, y0 = center_crop_to_aspect(rgb, self.opts.crop_aspect)
+            meta["crop"] = True
+            meta["crop_xy"] = [int(x0), int(y0)]
+            meta["crop_hw"] = [int(rgb.shape[0]), int(rgb.shape[1])]
+        rgb = maybe_resize(rgb, self.opts.width, self.opts.height, nearest=False)
+        if self.opts.width > 0 and self.opts.height > 0:
+            meta["resize_wh"] = [int(self.opts.width), int(self.opts.height)]
+        meta["out_hw"] = [int(rgb.shape[0]), int(rgb.shape[1])]
+        return rgb, meta
+
+    def _preprocess_depth(self, depth: np.ndarray) -> np.ndarray:
+        if not self.opts.no_crop:
+            depth, _, _ = center_crop_to_aspect(depth, self.opts.crop_aspect)
+        return maybe_resize(depth, self.opts.width, self.opts.height, nearest=True)
 
     def _on_rgb(self, msg: Image) -> None:
         try:
@@ -270,25 +354,18 @@ class W2ContinuousBridge(Node):
         except ValueError as exc:
             self.get_logger().warn(str(exc))
             return
-        if rgb.shape[1] != self.opts.width or rgb.shape[0] != self.opts.height:
-            import cv2
-
-            rgb = cv2.resize(
-                rgb, (self.opts.width, self.opts.height), interpolation=cv2.INTER_AREA
-            )
-            out = Image()
-            out.header = msg.header
-            out.height, out.width = rgb.shape[:2]
-            out.encoding = "rgb8"
-            out.is_bigendian = 0
-            out.step = out.width * 3
-            out.data = np.ascontiguousarray(rgb).tobytes()
-        else:
-            out = msg
-            # ensure we store RGB array even if msg was bgr — imgmsg_to_rgb already converted
+        rgb, meta = self._preprocess_rgb(rgb)
+        out = Image()
+        out.header = msg.header
+        out.height, out.width = int(rgb.shape[0]), int(rgb.shape[1])
+        out.encoding = "rgb8"
+        out.is_bigendian = 0
+        out.step = out.width * 3
+        out.data = np.ascontiguousarray(rgb).tobytes()
         with self._lock:
             self._latest_rgb = rgb
             self._latest_rgb_msg = out
+            self._preprocess_meta = meta
             self._frames += 1
 
     def _on_depth(self, msg: Image) -> None:
@@ -297,12 +374,7 @@ class W2ContinuousBridge(Node):
         except ValueError as exc:
             self.get_logger().warn(str(exc))
             return
-        if depth.shape[1] != self.opts.width or depth.shape[0] != self.opts.height:
-            import cv2
-
-            depth = cv2.resize(
-                depth, (self.opts.width, self.opts.height), interpolation=cv2.INTER_NEAREST
-            )
+        depth = self._preprocess_depth(depth)
         with self._lock:
             self._latest_depth = depth
 
@@ -321,21 +393,31 @@ class W2ContinuousBridge(Node):
             time.sleep(0.05)
         raise TimeoutError(f"Timed out waiting for {self.opts.rgb_topic}")
 
-    def current_rgb_depth(self) -> Tuple[np.ndarray, np.ndarray, Image]:
+    def current_rgb_depth(self) -> Tuple[np.ndarray, np.ndarray, Image, Dict[str, Any]]:
         with self._lock:
             if self._latest_rgb is None or self._latest_rgb_msg is None:
                 raise RuntimeError("no rgb")
             rgb = self._latest_rgb.copy()
             msg = self._latest_rgb_msg
+            meta = dict(self._preprocess_meta)
             if self._latest_depth is not None:
                 depth = self._latest_depth.copy()
             else:
                 depth = np.full(
-                    (self.opts.height, self.opts.width),
+                    (rgb.shape[0], rgb.shape[1]),
                     self.opts.dummy_depth_m,
                     dtype=np.float32,
                 )
-        return rgb, depth, msg
+            # Keep depth spatially aligned with RGB after crop/resize.
+            if depth.shape[:2] != rgb.shape[:2]:
+                import cv2
+
+                depth = cv2.resize(
+                    depth,
+                    (rgb.shape[1], rgb.shape[0]),
+                    interpolation=cv2.INTER_NEAREST,
+                )
+        return rgb, depth, msg, meta
 
     def stop(self) -> None:
         if not self.opts.dry_run:
@@ -473,8 +555,30 @@ def main() -> None:
         help="Optional aligned depth topic. Empty → constant dummy depth.",
     )
     parser.add_argument("--odom-topic", default="/chassis/v1/odometry")
-    parser.add_argument("--width", type=int, default=640)
-    parser.add_argument("--height", type=int, default=480)
+    parser.add_argument(
+        "--crop-aspect",
+        type=float,
+        default=4.0 / 3.0,
+        help="Center-crop RGB/depth to this width/height ratio before any resize "
+        "(default 4/3: 1280x720 → 960x720). Use --no-crop to disable.",
+    )
+    parser.add_argument(
+        "--no-crop",
+        action="store_true",
+        help="Disable aspect crop (legacy / debug only — stretches OOD).",
+    )
+    parser.add_argument(
+        "--width",
+        type=int,
+        default=0,
+        help="Optional width AFTER crop. 0 = keep cropped size (recommended).",
+    )
+    parser.add_argument(
+        "--height",
+        type=int,
+        default=0,
+        help="Optional height AFTER crop. 0 = keep cropped size (recommended).",
+    )
     parser.add_argument("--dummy-depth-m", type=float, default=1.5)
     parser.add_argument("--lin-x", type=float, default=0.15)
     parser.add_argument("--yaw-rate", type=float, default=0.25)
@@ -496,6 +600,17 @@ def main() -> None:
     opts = parser.parse_args()
     if not opts.depth_topic:
         opts.depth_topic = ""
+    if (opts.width > 0) != (opts.height > 0):
+        parser.error("--width and --height must both be >0 (resize after crop) or both 0 (keep)")
+    if opts.width > 0 and opts.height > 0:
+        aspect = opts.width / float(opts.height)
+        if abs(aspect - opts.crop_aspect) > 0.05 and not opts.no_crop:
+            print(
+                f"[warn] post-crop resize {opts.width}x{opts.height} aspect "
+                f"{aspect:.3f} != crop-aspect {opts.crop_aspect:.3f} — "
+                "this re-introduces stretch OOD; prefer --width 0 --height 0",
+                flush=True,
+            )
 
     # Ctrl+C must reach our finally block while the context is alive, or the
     # final zero Twist is dropped ("zenoh session is closed").
@@ -525,7 +640,7 @@ def main() -> None:
         for step in range(1, opts.max_steps + 1):
             if not rclpy.ok():
                 break
-            rgb, depth, obs_msg = node.current_rgb_depth()
+            rgb, depth, obs_msg, prep_meta = node.current_rgb_depth()
             try:
                 node._obs_pub.publish(obs_msg)
             except Exception:
@@ -570,6 +685,7 @@ def main() -> None:
                     "infer_s": round(infer_s, 4),
                     "server_infer_s": resp.get("infer_s"),
                     "look_down": resp.get("look_down"),
+                    "preprocess": prep_meta,
                 },
             )
 
@@ -592,7 +708,8 @@ def main() -> None:
             node.get_logger().info(
                 f"step {step}/{opts.max_steps}  infer={infer_s:.1f}s  branch={branch}  "
                 f"discrete={discrete}  pixel={pixel}  "
-                f"traj_pts={0 if traj_arr is None else len(traj_arr)}"
+                f"traj_pts={0 if traj_arr is None else len(traj_arr)}  "
+                f"img={rgb.shape[1]}x{rgb.shape[0]}"
             )
 
             stopped = False
@@ -611,6 +728,7 @@ def main() -> None:
             node.publish_step(
                 {
                     "step": step,
+                    "instruction": opts.instruction,
                     "branch": branch,
                     "infer_s": round(infer_s, 4),
                     "discrete_action": discrete,
@@ -618,6 +736,8 @@ def main() -> None:
                     "trajectory": None if traj_arr is None else traj_arr.tolist(),
                     "track": track_info,
                     "dummy_depth": not bool(opts.depth_topic),
+                    "preprocess": prep_meta,
+                    "rgb_hw": [int(rgb.shape[0]), int(rgb.shape[1])],
                     "t": round(time.time(), 3),
                 }
             )

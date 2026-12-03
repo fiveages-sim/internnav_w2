@@ -1,131 +1,386 @@
 # Quick Start — InternNav DualVLN on W2-019
 
-**Runtime commands only.** No clone, uv venv, or weight download. First-time setup: [`docs/Installation_Guide.md`](docs/Installation_Guide.md). Long form: `~/Documents/Unofficial_Guide/Pre_知识库/InternNav_真机部署_EN.md`.
+**Runtime commands only.** No clone, uv venv, or weight download. First-time setup: `[docs/Installation_Guide.md](docs/Installation_Guide.md)`. Long form: `~/Documents/Unofficial_Guide/Pre_知识库/InternNav_真机部署_EN.md`. Continuous DualVLN details: `~/Documents/Unofficial_Guide/Pre_知识库/socialgen_complete.md`.
 
 
-| ID     | Machine      | Prompt / UI       | Role                                                  |
-| ------ | ------------ | ----------------- | ----------------------------------------------------- |
-| **Z1** | W2-019       | `fiveages@W2-019` | Zenoh **router** (`rmw_zenohd`)                       |
-| **C1** | Chassis web  | browser           | AMR stack + **自动模式** (Zenoh **client** of W2)         |
-| **S1** | zy (GPU)     | on zy             | DualVLN HTTP `:8087` (uv `.venv`)                     |
-| **W1** | W2-019       | `fiveages@W2-019` | Head Orbbec camera (**domain 77**)                    |
-| **W2** | W2-019       | `fiveages@W2-019` | Checks / `/cmd_vel` smoke / bridge                    |
-| **W3** | W2 NoMachine | desktop terminal  | `rqt_image_view`                                      |
-| **W4** | W2-019       | `fiveages@W2-019` | `ros2 bag record` (**required** for SocialGen)        |
-| **A1** | zy (GPU)     | on zy             | archive into `~/SocialGen/rosbag/SocialGen_<N>_data/` |
+| ID      | Machine      | Prompt / UI       | Role                                                                 |
+| ------- | ------------ | ----------------- | -------------------------------------------------------------------- |
+| **Z1**  | W2-019       | `fiveages@W2-019` | Zenoh **router** (`rmw_zenohd`) — **required after every W2 reboot** |
+| **C1**  | Chassis web  | browser           | AMR stack + **自动模式** + `domain_edge` (Zenoh **client** of W2)       |
+| **S1c** | zy (GPU)     | on zy             | **SocialGen continuous** HTTP `:8088` (`start_w2_realworld_server`)  |
+| **S1**  | zy (GPU)     | on zy             | Legacy discrete DualVLN HTTP `:8087` (`start_server.py`)             |
+| **W1**  | W2-019       | `fiveages@W2-019` | Head Orbbec camera (**domain 77**)                                   |
+| **W2c** | W2-019       | `fiveages@W2-019` | Continuous bridge `internnav_w2_bridge_continuous.py`                |
+| **W2**  | W2-019       | `fiveages@W2-019` | Legacy discrete bridge / checks / `/cmd_vel` smoke                   |
+| **W3**  | W2 NoMachine | desktop terminal  | `rqt_image_view`                                                     |
+| **W4**  | W2-019       | `fiveages@W2-019` | `ros2 bag record` (**required** for SocialGen)                       |
+| **A1**  | zy (GPU)     | on zy             | archive bags under `~/SocialGen/rosbag/`                             |
 
 
-Dry-run and live **must** run on **W2-019**, not zy. E-stop before live. `--no-tuck` (never `--tuck-body`). **One** `rmw_zenohd` only — start on W2 before the chassis joins.
+Dry-run and live **must** run on **W2-019**, not zy. E-stop before live. **One** `rmw_zenohd` only — start on W2 before the chassis joins.
 
-## Terminal map — what to run where
+**Default path for SocialGen (senior / DualVLN):** use **Runbook D** below (`:8088` continuous Sys1). The old `:8087` discrete Habitat path (Runbooks A–C) is legacy and does **not** satisfy the continuous Sys1 ask.
 
-Seven terminals, in this order. Keep each one **open and running**; do not reuse a terminal for a different role.
+## Terminal map — continuous SocialGen (recommended)
+
+Keep each role in its **own** terminal.
 
 
 | #   | Terminal | Machine                        | Runs                                                                 | Keep alive?                                  |
 | --- | -------- | ------------------------------ | -------------------------------------------------------------------- | -------------------------------------------- |
+| 0   | —        | **zy**                         | `scp` crop-aware continuous bridge to W2 (from zy, not from W2)      | once after bridge edits                      |
 | 1   | `Z1`     | W2 SSH #1                      | Zenoh router `rmw_zenohd`                                            | yes, until the very end                      |
-| 2   | `C1`     | Browser (NoMachine or your PC) | Chassis web → 参数配置 + 自动模式                                            | page can close, services keep running        |
-| 3   | `S1`     | **zy** terminal                | `start_server.py` (DualVLN HTTP `:8087`)                             | yes, per model                               |
+| 2   | `C1`     | Browser (NoMachine or your PC) | Chassis web → 参数配置 + 自动模式 + `domain_edge` running                   | page can close, services keep running        |
+| 3   | `S1c`    | **zy** terminal                | `start_w2_realworld_server.py` (`:8088`)                             | yes                                          |
 | 4   | `W1`     | W2 SSH #2                      | Orbbec head camera launch                                            | yes                                          |
-| 5   | `W2`     | W2 SSH #3                      | checks → smoke → **bridge (dry-run / live)**                         | yes, while driving                           |
-| 6   | `W4`     | W2 SSH #4                      | `ros2 bag record` (**mandatory for every SocialGen episode**)        | start before the bridge, stop after it exits |
-| 7   | `A1`     | **zy** terminal                | archive bag + analysis into `~/SocialGen/rosbag/SocialGen_<N>_data/` | after each run                               |
+| 5   | `W4`     | W2 SSH #3                      | `ros2 bag record` (**start before live bridge**)                     | start before the bridge, stop after it exits |
+| 6   | `W2c`    | W2 SSH #4                      | continuous bridge dry-run → live                                     | yes, while driving                           |
+| 7   | `A1`     | **zy** terminal                | pull bag → `~/SocialGen/rosbag/exports/rosbags_YYYYMMDD/`            | after each run                               |
 
 
-`S1` must be your **own** terminal, not an editor-managed background shell — if that shell is closed, the server dies and W2 gets `Connection refused`.
+`S1c` must be your **own** terminal — if that shell closes, the server dies and W2 gets `Connection refused`.
 
-**Where data lives:** every SocialGen experiment is archived on **zy** at `/home/zy/SocialGen/rosbag/SocialGen_<N>_data/` (bag + `analysis/` + video). W2's `~/bags/` is staging only. See § W4.
+**Where data lives:** W2 `~/bags/` is staging. Archive on zy under `/home/zy/SocialGen/rosbag/exports/rosbags_YYYYMMDD/` (or `SocialGen_<N>_data/`).
 
-## Runbooks
+## SSH (every W2 terminal starts here)
+
+```bash
+ssh fiveages@192.168.110.69
+# user: fiveages   password: 123456   prompt: fiveages@W2-019
+```
+
+Open **four** SSH sessions for a full SocialGen continuous run: **Z1** (router), **W1** (camera), **W4** (bag), **W2c** (bridge). Plus one **zy** terminal for **S1c**.
+
+---
+
+## Runbook D — SocialGen continuous DualVLN (follow this)
+
+### Open these terminals first (do not reuse one shell for two roles)
+
+| Terminal label | Where you open it | Prompt you must see | Purpose |
+| --- | --- | --- | --- |
+| **T-zy-scp** | Cursor / local terminal **on zy** | `zy@…` | One-time `scp` of bridge |
+| **T-Z1** | SSH → W2 | `fiveages@W2-019` | Zenoh router (keep alive) |
+| **T-C1** | Browser | chassis web | 自动模式 + start `domain_edge` |
+| **T-S1c** | Terminal **on zy** (not SSH) | `zy@…` + InternNav `.venv` | SocialGen server `:8088` |
+| **T-W1** | SSH → W2 (#2) | `fiveages@W2-019` | Head camera (keep alive) |
+| **T-smoke** | SSH → W2 (#3) or reuse **T-W2c** before live | `fiveages@W2-019` | Ready check + `/cmd_vel` smoke |
+| **T-W4** | SSH → W2 (#4) | `fiveages@W2-019` | `ros2 bag record` |
+| **T-W2c** | SSH → W2 (#5) | `fiveages@W2-019` | Bridge dry-run → live |
+| **T-A1** | Terminal **on zy** | `zy@…` | Pull bag after the run |
+
+SSH for every W2 terminal:
+
+```bash
+ssh fiveages@192.168.110.69
+# user fiveages / password 123456 / prompt must be fiveages@W2-019
+```
+
+**Hard rules**
+
+- SocialGen **server** (`start_w2_realworld_server.py`) runs **only on zy**. Never `cd ~/SocialNav/InternNav` on W2.
+- Bridge / bag / camera / Zenoh run **on W2**.
+- SocialGen port is **8088** (not 8087). Health: `curl -s http://192.168.110.35:8088/health`.
+- Bridge file on W2: `~/internnav_w2_bridge_continuous.py` (continuous). Do **not** use `~/internnav_w2_bridge.py` for this runbook.
+- **One** `rmw_zenohd` only. After every W2 reboot: D1 → D2 → D4 again.
+- Crop contract: do **not** pass `--width 640 --height 480`. Expect `crop_aspect=… resize=keep` and `img=960x720`.
+
+### Flow checklist (run top → bottom)
+
+```
+D0  T-zy-scp     scp bridge to W2
+D1  T-Z1         Zenoh router
+D2  T-C1         自动模式 + start domain_edge
+D3  T-S1c        SocialGen server :8088 on zy
+D4  T-W1         head camera
+D5  T-smoke      ready check
+D5b T-smoke      /cmd_vel smoke (must move)
+D6  T-W2c        dry-run (topics only)
+D7  T-W4         start bag record
+D8  T-W2c        live bridge
+D9  T-W4 + T-W2c stop bag; zero Twist
+D10 T-A1         pull bag to zy
+```
+
+---
+
+### D0 — Terminal **T-zy-scp** (machine: **zy**)
+
+```bash
+# ON ZY — prompt zy@…  (NOT fiveages@W2-019)
+scp /home/zy/internnav_w2/scripts/internnav_w2_bridge_continuous.py \
+  fiveages@192.168.110.69:~/internnav_w2_bridge_continuous.py
+```
+
+---
+
+### D1 — Terminal **T-Z1** (machine: **W2** via SSH)
+
+```bash
+# ON W2 — prompt fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+source ~/ros2_ws/install/setup.bash
+unset ZENOH_CONFIG_OVERRIDE
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+
+ROS_DOMAIN_ID=0 setsid nohup ros2 run rmw_zenoh_cpp rmw_zenohd \
+  > /tmp/z1_zenohd.log 2>&1 < /dev/null &
+sleep 3; ss -lntp | grep 7447
+# PASS: LISTEN … rmw_zenohd
+# Do NOT run a second rmw_zenohd in another terminal.
+```
+
+---
+
+### D2 — Terminal **T-C1** (browser) + optional curl on **zy**
+
+`/cmd_vel` comes from chassis **`domain_edge`**, not from the camera. 自动模式 alone does not start it. Do this **after** D1.
+
+1. Open `http://192.168.110.63:8080/` (or `http://6.6.6.6:8080/`).
+2. **参数配置:** 外域 `77`, 上肢 Zenoh Router IP `6.6.6.100` (preferred), port `7447`, 外域 Zenoh endpoint **empty** → 应用.
+3. Home → **自动模式**.
+4. **进程管理** → **domain_edge / 双域边车** → if **已停止**, click **启动**.
+
+Or from **zy**:
+
+```bash
+# ON ZY
+curl -sS http://192.168.110.63:8080/api/v1/chassis/system/units \
+  | python3 -c "import json,sys;d=json.load(sys.stdin)['units'];print('domain_edge',d['domain_edge']['state'])"
+curl -sS -X POST -H 'Content-Type: application/json' -d '{}' \
+  http://192.168.110.63:8080/api/v1/chassis/system/units/domain_edge/start
+sleep 5
+```
+
+Do **not** start `zenoh_external`. `costmap` stopped is OK for smoke / SocialGen.
+
+---
+
+### D3 — Terminal **T-S1c** (machine: **zy**, keep this window open)
+
+**Always free the GPU before loading SocialGen.** A leftover `:8088` / `:8087` process holds ~28 GiB; a second launch dies with `torch.OutOfMemoryError`, then the W2 bridge shows `Connection refused` on `:8088`.
+
+```bash
+# ON ZY — prompt zy@…   NEVER run this block on W2
+cd ~/SocialNav/InternNav
+source .venv/bin/activate
+
+# --- OOM recovery (run every relaunch) ---
+nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
+fuser -k 8087/tcp 8088/tcp 2>/dev/null || true
+pkill -f 'scripts/realworld/start_w2_realworld_server.py' 2>/dev/null || true
+pkill -f 'scripts/eval/start_server.py' 2>/dev/null || true
+sleep 2
+nvidia-smi --query-gpu=memory.used,memory.free --format=csv
+# PASS: memory.free roughly ≥ 28 GiB (only desktop chrome/cursor using a few hundred MiB)
+
+python scripts/realworld/start_w2_realworld_server.py \
+  --model_path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 \
+  --host 0.0.0.0 --port 8088 --device cuda:0 \
+  --plan_step_gap 4 --attn sdpa \
+  --fx 1170 --fy 1170 --cx 480 --cy 360 \
+  --warmup_w 960 --warmup_h 720
+# PASS: [server] ready on http://0.0.0.0:8088/eval_dual
+# Sanity (other zy shell): curl -s http://127.0.0.1:8088/health
+```
+
+If you see `CUDA out of memory` / `Tried to allocate … Process … has 28.xx GiB`: kill that PID (`kill <pid>`), re-check `nvidia-smi`, then re-run this block. Do **not** continue to dry-run/live until `curl …:8088/health` returns `ok: true`.
+
+Preprocess: bridge center-crops **1280×720 → 960×720**; agent then resizes to 384. No stretch to 640×480.
+
+---
+
+### D4 — Terminal **T-W1** (machine: **W2** via SSH #2, keep alive)
+
+```bash
+# ON W2 — prompt fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+source ~/ros2_ws/install/setup.bash
+unset ZENOH_CONFIG_OVERRIDE
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+
+# Prefer foreground so you see "Gemini 336L connected".
+ros2 launch orbbec_camera gemini_330_series_head.launch.py serial_number:=CPC9363000CZ
+# If log says: "rmw_zenohd is not running, starting it before launching the camera."
+# that auto-starts Zenoh (covers D1). Still do D2 (domain_edge) afterward.
+```
+
+Nohup alternative:
+
+```bash
+ROS_DOMAIN_ID=77 setsid nohup ros2 launch orbbec_camera gemini_330_series_head.launch.py \
+  serial_number:=CPC9363000CZ > /tmp/w1_camera.log 2>&1 < /dev/null &
+sleep 15
+grep -aE 'Detected running rmw_zenohd|Gemini 336L connected|starting it before' /tmp/w1_camera.log
+```
+
+`compressed_pub` / `theora` ERROR lines are harmless (raw RGB/depth still work). **Do not** start a second `rmw_zenohd` if the camera already started one.
+
+---
+
+### D5 — Terminal **T-smoke** (machine: **W2** via SSH) — ready check
+
+```bash
+# ON W2 — prompt fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+
+ss -tn | grep 7447 | grep -v 127.0.0.1          # expect peer 6.6.6.6
+ros2 topic list | grep -E 'camera_head/color/image_raw|cmd_vel|chassis'
+ros2 topic info /cmd_vel -v                       # Subscription count ≥ 1
+ros2 topic list | grep -i depth                   # expect /camera_head/depth/image_raw
+curl -sS --connect-timeout 5 http://192.168.110.35:8088/health
+ls ~/internnav_w2_bridge_continuous.py
+```
+
+**PASS when:** camera + `/cmd_vel` + `/chassis/v1/*` exist; `/cmd_vel` has subscriber `chassis_domain_edge`; health JSON `ok: true`.
+
+If camera exists but `/cmd_vel` is unknown → redo **D2** (`domain_edge`).  
+If almost no topics → redo **D1** (Zenoh) or relaunch camera so it can auto-start the router.  
+If `:8088` health fails / connection refused → **D3 OOM**: old server still holds VRAM or crashed; free GPU and relaunch D3 before dry-run.  
+Do **not** curl `:8087` for SocialGen continuous.
+
+---
+
+### D5b — same **T-smoke** — `/cmd_vel` smoke (must move before live)
+
+E-stop ready. Chassis **自动模式**. Clear space in front. If Er.207 / steering fault in chassis logs, clear that first.
+
+```bash
+# ON W2 — still domain 77
+ros2 topic info /cmd_vel -v    # Subscription count must be ≥ 1
+ros2 topic pub -r 20 /cmd_vel geometry_msgs/msg/Twist \
+  "{linear: {x: 0.08, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}"
+# Base must roll forward. Ctrl+C, then:
+ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist "{}"
+```
+
+**FAIL → STOP.** Do not start bag / live until smoke moves the base.
+
+---
+
+### D6 — Terminal **T-W2c** (machine: **W2** via SSH) — dry-run (no wheels)
+
+```bash
+# ON W2 — prompt fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+export NO_PROXY="192.168.110.35,localhost,127.0.0.1"
+export no_proxy="$NO_PROXY"
+
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --dry-run --max-steps 5 \
+  --instruction "Find and move towards the orange chair and stop in front of it."
+# PASS log lines:
+#   crop_aspect=1.333… resize=keep
+#   img=960x720
+```
+
+---
+
+### D7 — Terminal **T-W4** (machine: **W2** via SSH #4) — start bag **before** live
+
+```bash
+# ON W2 — prompt fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+mkdir -p ~/bags
+
+ros2 bag record -o ~/bags/socialgen_cont_$(date +%Y%m%d_%H%M%S) \
+  --max-bag-size 3000000000 --max-bag-duration 180 \
+  --topics \
+  /camera_head/color/image_raw \
+  /internnav/observation \
+  /internnav/step \
+  /internnav/system2/discrete \
+  /internnav/system2/pixel_goal \
+  /internnav/system2/debug \
+  /internnav/system1/path \
+  /internnav/system1/debug \
+  /cmd_vel \
+  /chassis/v1/odometry
+# Leave this running. Note the bag directory name.
+```
+
+---
+
+### D8 — Terminal **T-W2c** again — live (e-stop in hand)
+
+```bash
+# ON W2 — same env as D6
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --max-steps 80 \
+  --lin-x 0.15 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "Find and move towards the stack of yellow craters and stop in front of it."
+# Do NOT pass --width / --height.
+# PASS: crop_aspect=… resize=keep  and every step img=960x720
+```
+
+---
+
+### D9 — stop recording / stop motion
+
+On **T-W4**: `Ctrl+C` after the bridge exits.  
+On **T-W2c** (or T-smoke):
+
+```bash
+ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist "{}"
+```
+
+---
+
+### D10 — Terminal **T-A1** (machine: **zy**) — archive bag
+
+```bash
+# ON ZY
+mkdir -p ~/SocialGen/rosbag/exports/rosbags_$(date +%Y%m%d)
+scp -r fiveages@192.168.110.69:~/bags/socialgen_cont_YYYYMMDD_HHMMSS \
+  ~/SocialGen/rosbag/exports/rosbags_$(date +%Y%m%d)/
+# replace YYYYMMDD_HHMMSS with the real bag folder name from T-W4
+ros2 bag info ~/SocialGen/rosbag/exports/rosbags_*/socialgen_cont_*
+```
+
+### Quick verify after a good run
+
+- Bridge: `crop_aspect` + `resize=keep` + `img=960x720`
+- Bag `/internnav/observation` is **960×720** (not 640×480)
+- `/internnav/step` has `instruction` + `preprocess.crop=true`
+- Topics include `/internnav/system1/path` and `/internnav/system2/*`
+
+Prompt style: one visible landmark + explicit stop; English; same VLN sentence pattern as finetune data.
+
+**Domain IDs:** chassis internal `0`; camera / bridge / bag / `/cmd_vel` use **`ROS_DOMAIN_ID=77`**.
 
 
+## Legacy runbooks (discrete `:8087` — not senior continuous path)
 
-### A. Original InternNav (base DualVLN)
+### A. Original InternNav (base DualVLN, discrete)
 
 
 | Step | Terminal | Command                                                                |
 | ---- | -------- | ---------------------------------------------------------------------- |
-| 1    | `Z1`     | Zenoh router (§ Z1)                                                    |
+| 1    | `Z1`     | Zenoh router (§ Z1 / D1)                                               |
 | 2    | `C1`     | 参数配置 → 应用 → **自动模式** (§ C1b)                                           |
 | 3    | `S1`     | `start_server.py` (§ S1)                                               |
-| 4    | `W1`     | `ros2 launch orbbec_camera …` (§ W1)                                   |
+| 4    | `W1`     | `ros2 launch orbbec_camera …` (§ W1 / D4)                              |
 | 5    | `W2`     | ready check + `/cmd_vel` smoke (§ W2)                                  |
 | 6    | `W2`     | dry-run with `--model-path checkpoints/InternVLA-N1-DualVLN --dry-run` |
 | 7    | `W2`     | live: same command, remove `--dry-run`                                 |
 
 
+### B / C. Legacy discrete SocialGen (`internnav_w2_bridge.py` `:8087`)
 
-
-### B. Finetuned SocialGen (with mandatory rosbag)
-
-
-| Step | Terminal | Command                                                                                             |
-| ---- | -------- | --------------------------------------------------------------------------------------------------- |
-| 1–2  | —        | only if the chassis/W2 was powered off; otherwise skip                                              |
-| 3    | `S1`     | **restart** the server (`Ctrl+C`, relaunch) — one agent per 5090                                    |
-| 4    | `W2`     | dry-run with `--model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 --dry-run`   |
-| 5    | `S1`     | **restart** the server again before live                                                            |
-| 6    | `W4`     | start `ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) …` (§ W4) — **after** the dry-run |
-| 7    | `W2`     | live: same command, remove `--dry-run` (bag is already rolling)                                     |
-| 8    | `W4`     | `Ctrl+C` the recorder **after** the bridge exits                                                    |
-| 9    | `A1`     | `ros2 bag info`, then copy into `~/SocialGen/rosbag/SocialGen_<N>_data/` on zy (§ W4)               |
-
-
-Switching base ↔ SocialGen **always** costs one server restart; skipping it gives `/agent/init` → HTTP 500 (OOM). The dry-run consumes the single init, so step 6 is not optional.
-
-### C. SocialGen with a new prompt
-
-Identical to Runbook B — **only** `--instruction` **changes**. No retraining, no new weights.
-
-
-| Step | Terminal       | Command                                               |
-| ---- | -------------- | ----------------------------------------------------- |
-| 1    | `Z1`/`C1`/`W1` | reuse if already up                                   |
-| 2    | `S1`           | `Ctrl+C` then relaunch `start_server.py` (fresh init) |
-| 3    | `W2`           | dry-run with the new `--instruction`                  |
-| 4    | `S1`           | restart again                                         |
-| 5    | `W4`           | start the recorder, tag the bag with the prompt       |
-| 6    | `W2`           | live with the new `--instruction`                     |
-| 7    | `W4`           | `Ctrl+C` after the bridge exits                       |
-| 8    | `A1`           | archive into `~/SocialGen/rosbag/SocialGen_<N>_data/` |
-
-
-```bash
-# W2 — dry-run first, then the same command without --dry-run
-python3 ~/internnav_w2_bridge.py \
-  --host 192.168.110.35 --port 8087 \
-  --model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 \
-  --rgb-topic /camera_head/color/image_raw \
-  --no-use-sim-time --width 640 --height 480 \
-  --instruction "Move towards the blue bin beside the door and stop in front of it." \
-  --dry-run --no-tuck --max-steps 10
-```
-
-Prompt rules that matter more than the model:
-
-- **One landmark that is visible from the start**, plus an explicit stop condition: `"Move towards the blue bin beside the door and stop in front of it."`
-- Keep the **same sentence structure** as the reference prompt ("Move towards the … and stop in front of it") — SocialGen was finetuned on it. Changing verbs is fine; changing the *kind* of goal (object vs route vs teleop) is not.
-- 6–20 words, English, no "please", no step-by-step teleop.
-- If the target is not in view at step 1, expect `-1` WAIT or a turn first; that is normal.
-
-Name the bag after the prompt so A/B comparisons stay clean: `~/bags/socialgen_$(date +%Y%m%d_%H%M%S)_bluebin`.
-
-**Domain IDs.** Chassis web keeps platform domain `0` (internal) and **外域** `77` (multi-machine). `/chassis/v1/*` and `/cmd_vel` live on **77**. Camera + bridge + rqt must use `ROS_DOMAIN_ID=77`. Different domains ⇒ different `ros2 topic list` on the same Zenoh router — expected.
-
-**Suggested order:** Z1 → C1 (web 自动模式) → S1 → W1 (domain 77) → W2 checks + `/cmd_vel` smoke → dry-run → restart server if needed → live.
-
----
-
-
-
-## SSH
-
-```bash
-ssh fiveages@192.168.110.69
-```
-
-User `fiveages`, password `123456`. Prompt `fiveages@W2-019`. Open **three** SSH sessions (Zenoh + camera + bridge).
+Prefer **Runbook D**. Discrete path stretches RGB to 640×480 and chops Sys1 into Habitat actions — rejected for the continuous DualVLN ask. Details remain in § W2 Dry-run / Live below.
 
 ---
 
@@ -133,7 +388,7 @@ User `fiveages`, password `123456`. Prompt `fiveages@W2-019`. Open **three** SSH
 
 ## Z1 — Zenoh router (W2-019)
 
-Leave running. Chassis connects to this host (`6.6.6.100:7447` and/or `192.168.110.69:7447`).
+Leave running. Chassis connects to this host (`6.6.6.100:7447` and/or `192.168.110.69:7447`). Prefer the **D1** `nohup` form after reboots. Foreground:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -285,7 +540,7 @@ Only **one** server per GPU. Run it in your own terminal (or `nohup … > /tmp/i
 
 ---
 
-
+SSH to W2-019: `ssh fiveages@192.168.110.69`
 
 ## W1 — Head camera (domain 77)
 
@@ -328,7 +583,7 @@ curl -sS --connect-timeout 5 http://192.168.110.35:8087/docs | head
 ls ~/internnav_w2_bridge.py
 ```
 
-Need: camera + `/cmd_vel` + `/chassis/v1/*`, and `/cmd_vel` **Subscription count ≥ 1** (e.g. `chassis_domain_edge`). If only camera topics appear, you are on the wrong domain — see [`docs/W2_Implementation.md`](docs/W2_Implementation.md) “Split graph”.
+Need: camera + `/cmd_vel` + `/chassis/v1/*`, and `/cmd_vel` **Subscription count ≥ 1** (e.g. `chassis_domain_edge`). If only camera topics appear, you are on the wrong domain — see `[docs/W2_Implementation.md](docs/W2_Implementation.md)` “Split graph”.
 
 If the bridge is missing, from zy:
 
@@ -399,7 +654,7 @@ pkill -f 'scripts/eval/start_server.py'; sleep 3
 ss -lntp | grep 8087 || echo "8087 free"
 ```
 
-Then relaunch § S1 and wait for `Uvicorn running on http://0.0.0.0:8087`. **Skipping this is the single most common live-run failure: `/agent/init` → HTTP 500 `CUDA out of memory`.**
+Then relaunch § S1 and wait for `Uvicorn running on http://0.0.0.0:8087`. **Skipping this is the single most common live-run failure:** `/agent/init` **→ HTTP 500** `CUDA out of memory`**.**
 
 E-stop in hand; 自动模式 on. Drop `--dry-run`:
 
@@ -524,7 +779,7 @@ On W2 there is **no** `/compressed` topic (the Orbbec `compressed_pub` plugin fa
 | 480 s      | 13.3 GB  |
 
 
-Cap **both** size and duration (`Ctrl+C` is the real stop, these are just guards). Record into a staging dir named `socialgen_*` so the transfer step matches the archive policy:
+Cap **both** size and duration (`Ctrl+C` is the real stop, these are just guards). Record into a staging dir named `socialgen_`* so the transfer step matches the archive policy:
 
 ```bash
 mkdir -p ~/bags

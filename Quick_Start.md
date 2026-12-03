@@ -1,121 +1,370 @@
 # Quick Start — InternNav DualVLN on W2-019
 
-**仅运行时命令。** 不含克隆、uv 虚拟环境或权重下载。首次搭建见 [`docs/Installation_Guide.md`](docs/Installation_Guide.md)。长文：`~/Documents/Unofficial_Guide/Pre_知识库/InternNav_真机部署_CH.md`。
+**仅运行时命令。** 不含克隆、uv 虚拟环境或权重下载。首次搭建见 [`docs/Installation_Guide.md`](docs/Installation_Guide.md)。长文：`~/Documents/Unofficial_Guide/Pre_知识库/InternNav_真机部署_CH.md`。连续 DualVLN 细节：`~/Documents/Unofficial_Guide/Pre_知识库/socialgen_complete.md`。
 
 | ID | 机器 | 提示符 / UI | 角色 |
 |----|------|-------------|------|
-| **Z1** | W2-019 | `fiveages@W2-019` | Zenoh **router**（`rmw_zenohd`） |
-| **C1** | 底盘网页 | 浏览器 | AMR 栈 + **自动模式**（W2 的 Zenoh **client**） |
-| **S1** | zy（GPU） | zy 本机 | DualVLN HTTP `:8087`（uv `.venv`） |
+| **Z1** | W2-019 | `fiveages@W2-019` | Zenoh **router**（`rmw_zenohd`）——**每次 W2 重启后必开** |
+| **C1** | 底盘网页 | 浏览器 | AMR 栈 + **自动模式** + `domain_edge`（W2 的 Zenoh **client**） |
+| **S1c** | zy（GPU） | zy 本机 | **SocialGen 连续** HTTP `:8088`（`start_w2_realworld_server`） |
+| **S1** | zy（GPU） | zy 本机 | 旧离散 DualVLN HTTP `:8087`（`start_server.py`） |
 | **W1** | W2-019 | `fiveages@W2-019` | 头部 Orbbec 相机（**domain 77**） |
-| **W2** | W2-019 | `fiveages@W2-019` | 检查 / `/cmd_vel` 冒烟 / bridge |
+| **W2c** | W2-019 | `fiveages@W2-019` | 连续 bridge `internnav_w2_bridge_continuous.py` |
+| **W2** | W2-019 | `fiveages@W2-019` | 旧离散 bridge / 检查 / `/cmd_vel` 冒烟 |
 | **W3** | W2 NoMachine | 桌面终端 | `rqt_image_view` |
 | **W4** | W2-019 | `fiveages@W2-019` | `ros2 bag record`（SocialGen **必录**） |
-| **A1** | zy（GPU） | zy 本机 | 归档到 `~/SocialGen/rosbag/SocialGen_<N>_data/` |
+| **A1** | zy（GPU） | zy 本机 | 归档到 `~/SocialGen/rosbag/` |
 
-Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停。`--no-tuck`（**禁止** `--tuck-body`）。**只**跑一个 `rmw_zenohd` — 在底盘接入前于 W2 启动。
+Dry-run 与 live **必须**在 **W2-019** 上跑，不要在 zy。Live 前急停。**只**跑一个 `rmw_zenohd` — 在底盘接入前于 W2 启动。
 
-## 终端分工 — 哪条命令在哪个终端跑
+**SocialGen 默认路径（学长 / DualVLN）：** 用下面的 **手册 D**（`:8088` 连续 Sys1）。旧 `:8087` Habitat 离散路径（手册 A–C）**不满足**连续 Sys1 要求。
 
-七个终端，按顺序开。每个都**保持开着**，不要拿一个终端兼做两种角色。
+## 终端分工 — 连续 SocialGen（推荐）
+
+每个角色单独一个终端。
 
 | # | 终端 | 机器 | 运行内容 | 保持运行？ |
 |---|------|------|----------|-----------|
+| 0 | — | **zy** | `scp` 裁剪版连续 bridge 到 W2（**在 zy 上执行，不要在 W2 上 scp**） | bridge 改完后做一次 |
 | 1 | `Z1` | W2 SSH ① | Zenoh router `rmw_zenohd` | 是，直到最后 |
-| 2 | `C1` | 浏览器（NoMachine 或本机） | 底盘网页 → 参数配置 + 自动模式 | 页面可关，服务仍跑 |
-| 3 | `S1` | **zy** 终端 | `start_server.py`（DualVLN HTTP `:8087`） | 是，每个模型一份 |
+| 2 | `C1` | 浏览器（NoMachine 或本机） | 底盘网页 → 参数配置 + 自动模式 + `domain_edge` 运行中 | 页面可关，服务仍跑 |
+| 3 | `S1c` | **zy** 终端 | `start_w2_realworld_server.py`（`:8088`） | 是 |
 | 4 | `W1` | W2 SSH ② | Orbbec 头部相机 launch | 是 |
-| 5 | `W2` | W2 SSH ③ | 检查 → 冒烟 → **bridge（dry-run / live）** | 是，跑车期间 |
-| 6 | `W4` | W2 SSH ④ | `ros2 bag record`（**每次 SocialGen 运行必录**） | bridge 前开、bridge 退出后停 |
-| 7 | `A1` | **zy** 终端 | 归 bag + 分析结果到 `~/SocialGen/rosbag/SocialGen_<N>_data/` | 每次运行结束后 |
+| 5 | `W4` | W2 SSH ③ | `ros2 bag record`（**live bridge 前开录**） | bridge 前开、退出后停 |
+| 6 | `W2c` | W2 SSH ④ | 连续 bridge dry-run → live | 是，跑车期间 |
+| 7 | `A1` | **zy** 终端 | 拉 bag → `~/SocialGen/rosbag/exports/rosbags_YYYYMMDD/` | 每次运行结束后 |
 
-`S1` 必须是**你自己的**终端，不要用编辑器托管的后台终端——那个 shell 一关，服务端就死，W2 会报 `Connection refused`。
+`S1c` 必须是**你自己的**终端——那个 shell 一关，服务端就死，W2 会报 `Connection refused`。
 
-**数据归档位置：** 每次 SocialGen 实验归档到 **zy** 的 `/home/zy/SocialGen/rosbag/SocialGen_<N>_data/`（bag + `analysis/` + 视频）。W2 上的 `~/bags/` 只是中转目录。详见 § W4。
+**数据归档位置：** W2 的 `~/bags/` 只是中转。归档到 zy 的 `/home/zy/SocialGen/rosbag/exports/rosbags_YYYYMMDD/`（或 `SocialGen_<N>_data/`）。
 
-## 运行手册
+## SSH（每个 W2 终端都从这里开始）
 
-### A. 原版 InternNav（基座 DualVLN）
+```bash
+ssh fiveages@192.168.110.69
+# 用户 fiveages   密码 123456   提示符 fiveages@W2-019
+```
+
+完整连续 SocialGen 需要 **四个** SSH：**Z1**（router）、**W1**（相机）、**W4**（bag）、**W2c**（bridge），外加 **zy** 上的 **S1c**。
+
+---
+
+## 手册 D — SocialGen 连续 DualVLN（按这个做）
+
+### 先开这些终端（一个终端不要兼两个角色）
+
+| 终端标签 | 在哪打开 | 必须看到的提示符 | 用途 |
+| --- | --- | --- | --- |
+| **T-zy-scp** | **zy** 本机终端 | `zy@…` | 一次性 `scp` bridge |
+| **T-Z1** | SSH → W2 | `fiveages@W2-019` | Zenoh router（保持） |
+| **T-C1** | 浏览器 | 底盘网页 | 自动模式 + 启动 `domain_edge` |
+| **T-S1c** | **zy** 本机终端（不是 SSH） | `zy@…` + InternNav `.venv` | SocialGen 服务 `:8088` |
+| **T-W1** | SSH → W2 ② | `fiveages@W2-019` | 头部相机（保持） |
+| **T-smoke** | SSH → W2 ③（或 live 前复用 T-W2c） | `fiveages@W2-019` | 就绪检查 + `/cmd_vel` 冒烟 |
+| **T-W4** | SSH → W2 ④ | `fiveages@W2-019` | `ros2 bag record` |
+| **T-W2c** | SSH → W2 ⑤ | `fiveages@W2-019` | Bridge dry-run → live |
+| **T-A1** | **zy** 本机终端 | `zy@…` | 跑完拉 bag |
+
+每个 W2 终端先：
+
+```bash
+ssh fiveages@192.168.110.69
+# 用户 fiveages / 密码 123456 / 提示符必须是 fiveages@W2-019
+```
+
+**硬规则**
+
+- SocialGen **服务端**只在 **zy** 跑。永远不要在 W2 上 `cd ~/SocialNav/InternNav`。
+- Bridge / bag / 相机 / Zenoh 在 **W2** 跑。
+- SocialGen 端口是 **8088**（不是 8087）。健康检查：`curl -s http://192.168.110.35:8088/health`。
+- W2 上的 bridge 文件：`~/internnav_w2_bridge_continuous.py`。本手册不要用 `~/internnav_w2_bridge.py`。
+- **只**开一个 `rmw_zenohd`。每次 W2 重启：重做 D1 → D2 → D4。
+- 裁剪约定：不要传 `--width 640 --height 480`。日志应有 `crop_aspect=… resize=keep` 和 `img=960x720`。
+
+### 流程清单（从上到下）
+
+```
+D0  T-zy-scp     scp bridge 到 W2
+D1  T-Z1         Zenoh router
+D2  T-C1         自动模式 + 启动 domain_edge
+D3  T-S1c        zy 上 SocialGen :8088
+D4  T-W1         头部相机
+D5  T-smoke      就绪检查
+D5b T-smoke      /cmd_vel 冒烟（必须能走）
+D6  T-W2c        dry-run（只发话题）
+D7  T-W4         开始录 bag
+D8  T-W2c        live bridge
+D9  T-W4 + T-W2c 停录；清零 Twist
+D10 T-A1         拉 bag 回 zy
+```
+
+---
+
+### D0 — 终端 **T-zy-scp**（机器：**zy**）
+
+```bash
+# 在 ZY — 提示符 zy@…  （不是 fiveages@W2-019）
+scp /home/zy/internnav_w2/scripts/internnav_w2_bridge_continuous.py \
+  fiveages@192.168.110.69:~/internnav_w2_bridge_continuous.py
+```
+
+---
+
+### D1 — 终端 **T-Z1**（机器：**W2** SSH）
+
+```bash
+# 在 W2 — 提示符 fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+source ~/ros2_ws/install/setup.bash
+unset ZENOH_CONFIG_OVERRIDE
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+
+ROS_DOMAIN_ID=0 setsid nohup ros2 run rmw_zenoh_cpp rmw_zenohd \
+  > /tmp/z1_zenohd.log 2>&1 < /dev/null &
+sleep 3; ss -lntp | grep 7447
+# 通过：LISTEN … rmw_zenohd
+# 不要在另一个终端再起第二个 rmw_zenohd
+```
+
+---
+
+### D2 — 终端 **T-C1**（浏览器）+ 可选在 **zy** 上 curl
+
+`/cmd_vel` 来自底盘 **`domain_edge`**，不是相机。只开自动模式不会启动它。务必在 **D1 之后**做。
+
+1. 打开 `http://192.168.110.63:8080/`（或 `http://6.6.6.6:8080/`）。
+2. **参数配置：** 外域 `77`，上肢 Zenoh Router IP `6.6.6.100`（优先），端口 `7447`，外域 Zenoh endpoint **留空** → 应用。
+3. 首页 → **自动模式**。
+4. **进程管理** → **domain_edge / 双域边车** → 若 **已停止**，点 **启动**。
+
+或在 **zy**：
+
+```bash
+# 在 ZY
+curl -sS http://192.168.110.63:8080/api/v1/chassis/system/units \
+  | python3 -c "import json,sys;d=json.load(sys.stdin)['units'];print('domain_edge',d['domain_edge']['state'])"
+curl -sS -X POST -H 'Content-Type: application/json' -d '{}' \
+  http://192.168.110.63:8080/api/v1/chassis/system/units/domain_edge/start
+sleep 5
+```
+
+**不要**启动 `zenoh_external`。`costmap` 停着不影响冒烟 / SocialGen。
+
+---
+
+### D3 — 终端 **T-S1c**（机器：**zy**，窗口保持开着）
+
+```bash
+# 在 ZY — 提示符 zy@…   永远不要在 W2 上跑这段
+cd ~/SocialNav/InternNav
+source .venv/bin/activate
+
+python scripts/realworld/start_w2_realworld_server.py \
+  --model_path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 \
+  --host 0.0.0.0 --port 8088 --device cuda:0 \
+  --plan_step_gap 4 --attn sdpa \
+  --fx 1170 --fy 1170 --cx 480 --cy 360 \
+  --warmup_w 960 --warmup_h 720
+# 通过：[server] ready on http://0.0.0.0:8088/eval_dual
+# 另开 zy shell：curl -s http://127.0.0.1:8088/health
+```
+
+预处理：bridge 中心裁剪 **1280×720 → 960×720**；agent 再缩到 384。禁止拉成 640×480。
+
+---
+
+### D4 — 终端 **T-W1**（机器：**W2** SSH ②，保持）
+
+```bash
+# 在 W2 — 提示符 fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+source ~/ros2_ws/install/setup.bash
+unset ZENOH_CONFIG_OVERRIDE
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+
+# 推荐前台，便于看到 Gemini 336L connected
+ros2 launch orbbec_camera gemini_330_series_head.launch.py serial_number:=CPC9363000CZ
+```
+
+nohup 写法：
+
+```bash
+ROS_DOMAIN_ID=77 setsid nohup ros2 launch orbbec_camera gemini_330_series_head.launch.py \
+  serial_number:=CPC9363000CZ > /tmp/w1_camera.log 2>&1 < /dev/null &
+sleep 15
+grep -aE 'Detected running rmw_zenohd|Gemini 336L connected' /tmp/w1_camera.log
+```
+
+`compressed_pub` / `theora` 报错可忽略。
+
+---
+
+### D5 — 终端 **T-smoke**（机器：**W2**）— 就绪检查
+
+```bash
+# 在 W2 — 提示符 fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+
+ss -tn | grep 7447 | grep -v 127.0.0.1          # 期望对端 6.6.6.6
+ros2 topic list | grep -E 'camera_head/color/image_raw|cmd_vel|chassis'
+ros2 topic info /cmd_vel -v                       # Subscription count ≥ 1
+ros2 topic list | grep -i depth                   # 期望 /camera_head/depth/image_raw
+curl -sS --connect-timeout 5 http://192.168.110.35:8088/health
+ls ~/internnav_w2_bridge_continuous.py
+```
+
+**通过：** 有相机 + `/cmd_vel` + `/chassis/v1/*`；`/cmd_vel` 订阅者为 `chassis_domain_edge`；health 为 `ok: true`。
+
+有相机但没有 `/cmd_vel` → 重做 **D2**。  
+几乎没有话题 → 重做 **D1**。  
+SocialGen 连续路径 **不要** curl `:8087`。
+
+---
+
+### D5b — 同一 **T-smoke** — `/cmd_vel` 冒烟（live 前必须能动）
+
+急停在手。底盘 **自动模式**。前方清空。若日志有 Er.207 转向故障，先清故障。
+
+```bash
+# 在 W2 — 仍是 domain 77
+ros2 topic info /cmd_vel -v
+ros2 topic pub -r 20 /cmd_vel geometry_msgs/msg/Twist \
+  "{linear: {x: 0.08, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}"
+# 底盘必须往前走。Ctrl+C 后：
+ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist "{}"
+```
+
+**失败 → 停。** 冒烟不动就不要录 bag / 不要 live。
+
+---
+
+### D6 — 终端 **T-W2c**（机器：**W2**）— dry-run（不动轮）
+
+```bash
+# 在 W2 — 提示符 fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+export NO_PROXY="192.168.110.35,localhost,127.0.0.1"
+export no_proxy="$NO_PROXY"
+
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --dry-run --max-steps 5 \
+  --instruction "Find and move towards the orange chair and stop in front of it."
+# 通过日志：
+#   crop_aspect=1.333… resize=keep
+#   img=960x720
+```
+
+---
+
+### D7 — 终端 **T-W4**（机器：**W2** SSH ④）— **live 前**开录
+
+```bash
+# 在 W2 — 提示符 fiveages@W2-019
+source /opt/ros/jazzy/setup.bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+mkdir -p ~/bags
+
+ros2 bag record -o ~/bags/socialgen_cont_$(date +%Y%m%d_%H%M%S) \
+  --max-bag-size 3000000000 --max-bag-duration 180 \
+  --topics \
+  /camera_head/color/image_raw \
+  /internnav/observation \
+  /internnav/step \
+  /internnav/system2/discrete \
+  /internnav/system2/pixel_goal \
+  /internnav/system2/debug \
+  /internnav/system1/path \
+  /internnav/system1/debug \
+  /cmd_vel \
+  /chassis/v1/odometry
+# 保持运行。记下 bag 目录名。
+```
+
+---
+
+### D8 — 再回 **T-W2c** — live（急停在手）
+
+```bash
+# 在 W2 — 环境同 D6
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --max-steps 80 \
+  --lin-x 0.15 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "Find and move towards the stack of yellow craters and stop in front of it."
+# 不要传 --width / --height
+# 通过：crop_aspect=… resize=keep，每步 img=960x720
+```
+
+---
+
+### D9 — 停录 / 停车
+
+**T-W4**：bridge 退出后 `Ctrl+C`。  
+**T-W2c**（或 T-smoke）：
+
+```bash
+ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist "{}"
+```
+
+---
+
+### D10 — 终端 **T-A1**（机器：**zy**）— 归档 bag
+
+```bash
+# 在 ZY
+mkdir -p ~/SocialGen/rosbag/exports/rosbags_$(date +%Y%m%d)
+scp -r fiveages@192.168.110.69:~/bags/socialgen_cont_YYYYMMDD_HHMMSS \
+  ~/SocialGen/rosbag/exports/rosbags_$(date +%Y%m%d)/
+# 把 YYYYMMDD_HHMMSS 换成 T-W4 上的真实目录名
+ros2 bag info ~/SocialGen/rosbag/exports/rosbags_*/socialgen_cont_*
+```
+
+### 跑完快速校验
+
+- Bridge：`crop_aspect` + `resize=keep` + `img=960x720`
+- Bag 里 `/internnav/observation` 为 **960×720**（不是 640×480）
+- `/internnav/step` 含 `instruction` + `preprocess.crop=true`
+- 有 `/internnav/system1/path` 与 `/internnav/system2/*`
+
+写指令：起点可见地标 + 明确停止；英文；与微调数据同句式。
+
+**Domain ID：** 底盘内部 `0`；相机 / bridge / bag / `/cmd_vel` 用 **`ROS_DOMAIN_ID=77`**。
+
+
+## 旧手册（离散 `:8087` — 非学长要求的连续路径）
+
+### A. 原版 InternNav（基座 DualVLN，离散）
 
 | 步骤 | 终端 | 命令 |
 |------|------|------|
-| 1 | `Z1` | Zenoh router（见 § Z1） |
+| 1 | `Z1` | Zenoh router（见 § Z1 / D1） |
 | 2 | `C1` | 参数配置 → 应用 → **自动模式**（见 § C1b） |
 | 3 | `S1` | `start_server.py`（见 § S1） |
-| 4 | `W1` | `ros2 launch orbbec_camera …`（见 § W1） |
+| 4 | `W1` | `ros2 launch orbbec_camera …`（见 § W1 / D4） |
 | 5 | `W2` | 就绪检查 + `/cmd_vel` 冒烟（见 § W2） |
 | 6 | `W2` | dry-run，`--model-path checkpoints/InternVLA-N1-DualVLN --dry-run` |
 | 7 | `W2` | live：同一命令去掉 `--dry-run` |
 
-### B. 微调 SocialGen（必须录 rosbag）
+### B / C. 旧离散 SocialGen（`internnav_w2_bridge.py` `:8087`）
 
-| 步骤 | 终端 | 命令 |
-|------|------|------|
-| 1–2 | — | 仅当底盘/W2 断过电才需要，否则跳过 |
-| 3 | `S1` | **重启**服务端（`Ctrl+C` 后重跑）——5090 一次只能挂一个 agent |
-| 4 | `W2` | dry-run，`--model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 --dry-run` |
-| 5 | `S1` | live 前**再重启**一次服务端 |
-| 6 | `W4` | dry-run **之后**才开始录制 `ros2 bag record -o ~/bags/socialgen_$(date +%Y%m%d_%H%M%S) …`（§ W4） |
-| 7 | `W2` | live：同一命令去掉 `--dry-run`（此时 bag 已在录） |
-| 8 | `W4` | bridge 退出**之后**再 `Ctrl+C` 停录制 |
-| 9 | `A1` | `ros2 bag info` 校验后拷进 zy 的 `~/SocialGen/rosbag/SocialGen_<N>_data/`（§ W4） |
-
-基座 ↔ SocialGen 切换**一定**要重启服务端；跳过就会 `/agent/init` → HTTP 500（OOM）。dry-run 已经用掉那唯一一次 init，所以第 6 步不能省。
-
-### C. SocialGen 换一条新指令
-
-流程与 Runbook B 完全相同——**只有 `--instruction` 变了**。不重训、不换权重。
-
-| 步骤 | 终端 | 命令 |
-|------|------|------|
-| 1 | `Z1`/`C1`/`W1` | 已在跑就复用 |
-| 2 | `S1` | `Ctrl+C` 后重跑 `start_server.py`（重新 init） |
-| 3 | `W2` | 用新 `--instruction` 跑 dry-run |
-| 4 | `S1` | 再重启一次 |
-| 5 | `W4` | 开始录制，bag 名带指令标签 |
-| 6 | `W2` | 用新 `--instruction` 跑 live |
-| 7 | `W4` | bridge 退出后 `Ctrl+C` |
-| 8 | `A1` | 归档到 `~/SocialGen/rosbag/SocialGen_<N>_data/` |
-
-```bash
-# W2 —— 先 dry-run，再去掉 --dry-run 跑同一条命令
-python3 ~/internnav_w2_bridge.py \
-  --host 192.168.110.35 --port 8087 \
-  --model-path checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115 \
-  --rgb-topic /camera_head/color/image_raw \
-  --no-use-sim-time --width 640 --height 480 \
-  --instruction "Move towards the blue bin beside the door and stop in front of it." \
-  --dry-run --no-tuck --max-steps 10
-```
-
-写指令的规则（比调模型参数更关键）：
-
-- **起点就能看见的一个地标** ＋ 明确的停止条件：`"Move towards the blue bin beside the door and stop in front of it."`
-- 保持与参考指令**相同的句式**（"Move towards the … and stop in front of it"）——SocialGen 就是在它上面微调的。换动词可以，换目标的*类型*（物体 / 路线 / 遥操）不行。
-- 6–20 个英文词，不要 "please"，不要逐步遥操描述。
-- 第 1 步时若目标不在视野内，`-1` WAIT 或先转向都是正常表现。
-
-bag 名带上指令标签，方便 A/B 对比：`~/bags/socialgen_$(date +%Y%m%d_%H%M%S)_bluebin`。
-
-**Domain ID。** 底盘网页有平台域 `0`（内部）与**外域 `77`**（联机）。`/chassis/v1/*` 与 `/cmd_vel` 在 **77**。相机 + bridge + rqt 须用 `ROS_DOMAIN_ID=77`。不同 domain ⇒ 同一 Zenoh router 上话题列表不同——属正常。
-
-**建议顺序：** Z1 → C1（网页自动模式）→ S1 → W1（domain 77）→ W2 检查 + `/cmd_vel` 冒烟 → dry-run → 必要时重启服务端 → live。
-
----
-
-## SSH
-
-```bash
-ssh fiveages@192.168.110.69
-```
-
-用户名 `fiveages`，密码 `123456`。提示符 `fiveages@W2-019`。打开 **三个** SSH（Zenoh + 相机 + bridge）。
+请优先用 **手册 D**。离散路径会把 RGB 拉成 640×480，并把 Sys1 切成 Habitat 动作——不满足连续 DualVLN 要求。细节仍见下文 § W2 Dry-run / Live。
 
 ---
 
 ## Z1 — Zenoh router（W2-019）
 
-保持运行。底盘连到本机（`6.6.6.100:7447` 和/或 `192.168.110.69:7447`）。
+保持运行。底盘连到本机（`6.6.6.100:7447` 和/或 `192.168.110.69:7447`）。重启后优先用 **D1** 的 `nohup` 写法。前台：
 
 ```bash
 source /opt/ros/jazzy/setup.bash
