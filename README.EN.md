@@ -19,20 +19,36 @@ Zenoh **router** on W2-019 (`rmw_zenohd`); chassis Distrobox is a **client** of 
 Head camera: **Orbbec Gemini 336L** (W2-019: `CPC9363000CZ`), topic `/camera_head/color/image_raw`.  
 Do **not** run DualVLN on W2 (onboard GPU VRAM is insufficient).
 
+## Navigation models
+
+Three checkpoints share the W2-019 robot stack. Inference stays on zy. The bridge on the robot does not select the model; the zy server does. Load one checkpoint at a time.
+
+| Model | What it is | Checkpoint on zy | Runbook |
+|-------|------------|------------------|---------|
+| **InternNav** | Original InternVLA-N1 DualVLN autonomous navigation | `checkpoints/InternVLA-N1-DualVLN` | [`internnav_quick_start.EN.md`](internnav_quick_start.EN.md) |
+| **SocialGen** | Finetune for indoor scenes with dynamic obstacles | `checkpoints/InternVLA-N1-DualVLN-SocialGen-10k-3ep-20261115` | [`socialgen_quick_start.EN.md`](socialgen_quick_start.EN.md) |
+| **SocialGen_HI** | Finetune for dynamic obstacles and human interaction: frontal approach, robot overtaking, entering a room, perpendicular traffic, following a person | `checkpoints/SocialGen_HI` | [`socialgen_HI_quick_start.EN.md`](socialgen_HI_quick_start.EN.md) |
+
+Chinese runbooks: [`internnav_quick_start.md`](internnav_quick_start.md), [`socialgen_quick_start.md`](socialgen_quick_start.md), [`socialgen_HI_quick_start.md`](socialgen_HI_quick_start.md).
+
 ## Documents
 
 | File | Use |
 |------|-----|
-| [`Quick_Start.md`](Quick_Start.md) | **Runtime only** — Zenoh router, chassis Distrobox, DualVLN, camera, dry-run / live (incl. SocialGen) |
-| [`docs/Installation_Guide.md`](docs/Installation_Guide.md) | Clone InternNav, **uv** env, DualVLN + SocialGen weights, copy this repo’s scripts |
+| [`internnav_quick_start.EN.md`](internnav_quick_start.EN.md) | Deploy **InternNav** |
+| [`socialgen_quick_start.EN.md`](socialgen_quick_start.EN.md) | Deploy **SocialGen** |
+| [`socialgen_HI_quick_start.EN.md`](socialgen_HI_quick_start.EN.md) | Deploy **SocialGen_HI** |
+| [`Quick_Start.md`](Quick_Start.md) | Combined runtime notes (all three models, chassis, bags) |
+| [`docs/Installation_Guide.md`](docs/Installation_Guide.md) | Clone InternNav, **uv** env, weights, copy this repo’s scripts |
 | [`docs/Architecture.md`](docs/Architecture.md) | Three-machine pipeline, Zenoh vs HTTP, action codes |
-| [`docs/W2_Implementation.md`](docs/W2_Implementation.md) | Camera, rqt, chassis Distrobox, pitfalls |
+| [`docs/W2_Implementation.md`](docs/W2_Implementation.md) | Camera, rqt, chassis, pitfalls |
 
 ## Scripts
 
 | Path | Description |
 |------|-------------|
-| `scripts/internnav_w2_bridge.py` | W2 RGB → DualVLN HTTP → optional `/cmd_vel`; also publishes `/internnav/{action,step,observation,rate}` for rosbag capture |
+| `scripts/internnav_w2_bridge_continuous.py` | W2 RGB + depth → continuous DualVLN HTTP `:8088` → optional `/cmd_vel` (InternNav, SocialGen, SocialGen_HI) |
+| `scripts/internnav_w2_bridge.py` | Legacy discrete client on `:8087` |
 | `scripts/save_head_rgb.py` | Save one head RGB frame without a GUI |
 | `scripts/bag_frames.py` | Extract frames / build a contact sheet from a rosbag |
 | `scripts/bag_actions.py` | Recover the action sequence from `/cmd_vel`, with CSV export |
@@ -42,12 +58,18 @@ Do **not** run DualVLN on W2 (onboard GPU VRAM is insufficient).
 Copy the bridge onto the IPC once:
 
 ```bash
-scp scripts/internnav_w2_bridge.py fiveages@192.168.110.69:~/internnav_w2_bridge.py
+scp scripts/internnav_w2_bridge_continuous.py fiveages@192.168.110.69:~/internnav_w2_bridge_continuous.py
 ```
 
 ## Quick start
 
-If InternNav + DualVLN are already installed on zy (uv `.venv`), open [`Quick_Start.md`](Quick_Start.md).
+Open the runbook for the checkpoint you intend to serve:
+
+- Original navigation: [`internnav_quick_start.EN.md`](internnav_quick_start.EN.md)
+- Dynamic obstacles: [`socialgen_quick_start.EN.md`](socialgen_quick_start.EN.md)
+- Dynamic obstacles and human interaction: [`socialgen_HI_quick_start.EN.md`](socialgen_HI_quick_start.EN.md)
+
+The model server runs on zy. Camera, chassis, and bridge run on W2-019.
 
 ## Related
 

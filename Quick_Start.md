@@ -200,6 +200,21 @@ grep -aE 'Detected running rmw_zenohd|Gemini 336L connected' /tmp/w1_camera.log
 
 ---
 
+### D4a — 查看头部相机画面（W2 桌面）
+
+保持 D4 的相机运行。在 **W2-019 的 NoMachine 桌面里**另开一个终端（不要用普通 SSH 会话），执行：
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/ros2_ws/install/setup.bash
+unset ZENOH_CONFIG_OVERRIDE
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ROS_DOMAIN_ID=77
+ros2 run rqt_image_view rqt_image_view
+```
+
+在话题下拉框中选择 `/camera_head/color/image_raw`（raw，未压缩），确认画面随现场变化而更新。
+
 ### D5 — 终端 **T-smoke**（机器：**W2**）— 就绪检查
 
 ```bash
