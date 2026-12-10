@@ -20,7 +20,6 @@ W2-019 has no `~/SocialNav/InternNav`, no `.venv`, and no checkpoints. A prompt 
 
 ```bash
 ssh fiveages@192.168.110.69
-# user fiveages / password 123456
 ```
 
 ## Terminals
@@ -211,16 +210,86 @@ ros2 bag record -o ~/bags/socialgen_hi_cont_$(date +%Y%m%d_%H%M%S) \
   /chassis/v1/odometry
 ```
 
-In the bridge terminal, e-stop in hand. Phrase the instruction for the interaction you are testing (approach, overtake, enter a room, cross, or follow):
+In the bridge terminal, e-stop in hand. Pick the recommended instruction for the interaction you are testing:
+
+| Case | Instruction |
+|------|-------------|
+| `following_human` | Follow the pedestrian ahead while maintaining a safe distance behind him/her until he/she stops. |
+| `frontal_approach` | When a pedestrian blocks the passage, turn around and move back to make space. Wait for the pedestrian to pass, then continue toward your goal. |
+| `perpendicular_traffic` | Cross through the flow of pedestrians moving laterally in front of you safely. |
+| `robot_overtaking` | Approach the pedestrian from behind, overtake him/her safely and continue ahead of him/her. |
+| `entering_room` | When a pedestrian blocks the doorway, turn around and move back to make space. Wait for the pedestrian to pass, then enter the room and continue toward your goal. |
+
+All cases use `--lin-x 0.35`. Set `INSTRUCTION` to the row for your case, then run:
+
+`following_human：`
 
 ```bash
+INSTRUCTION="Follow the pedestrian ahead while maintaining a safe distance behind him/her until he/she stops."
+
 python3 ~/internnav_w2_bridge_continuous.py \
   --host 192.168.110.35 --port 8088 \
   --rgb-topic /camera_head/color/image_raw \
   --depth-topic /camera_head/depth/image_raw \
   --no-use-sim-time --max-steps 80 \
-  --lin-x 0.15 --yaw-rate 0.25 --track-s 1.2 \
-  --instruction "Follow the person walking ahead and stop when they stop."
+  --lin-x 0.35 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "$INSTRUCTION"
+```
+
+`frontal_approach:`
+
+```bash
+INSTRUCTION="Move towards the black chair and stop in front of it. When a pedestrian blocks the passage, turn around and move back to make space. Wait for the pedestrian to pass, then continue toward your goal."
+
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --max-steps 80 \
+  --lin-x 0.35 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "$INSTRUCTION"
+```
+
+`perpendicular_traffic`:
+
+```bash
+INSTRUCTION="Cross through the flow of pedestrians moving laterally in front of you safely."
+
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --max-steps 80 \
+  --lin-x 0.35 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "$INSTRUCTION"
+```
+
+`robot_overtaking`:
+
+```bash
+INSTRUCTION="Approach the pedestrian from behind, overtake him/her safely and continue ahead of him/her."
+
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --max-steps 80 \
+  --lin-x 0.55 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "$INSTRUCTION"
+```
+
+`entering_room`:
+
+```bash
+INSTRUCTION="When a pedestrian blocks the doorway, turn around and move back to make space. Wait for the pedestrian to pass, then enter the room and continue toward your goal."
+
+python3 ~/internnav_w2_bridge_continuous.py \
+  --host 192.168.110.35 --port 8088 \
+  --rgb-topic /camera_head/color/image_raw \
+  --depth-topic /camera_head/depth/image_raw \
+  --no-use-sim-time --max-steps 80 \
+  --lin-x 0.35 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "$INSTRUCTION"
 ```
 
 ## 9. Stop and archive
@@ -240,3 +309,32 @@ scp -r fiveages@192.168.110.69:~/bags/socialgen_hi_cont_YYYYMMDD_HHMMSS \
 ```
 
 Stop order: bridge, bag, camera, SocialGen_HI server, chassis, Zenoh router.
+
+## 10. Compress bags for cloud upload (zy)
+
+Each bag folder becomes its own `.tar.gz`, so bags can be uploaded and downloaded one at a time. Set the date and case folder:
+
+```bash
+# prompt: zy@…
+cd /home/zy/rosbags/rosbag_YYYYMMDD/<case>    # e.g. rosbag_20261210/frontal_approach
+
+for bag in socialgen_hi_cont_*/; do
+  bag=${bag%/}
+  tar -I 'pigz -p 16' -cf "$bag.tar.gz" "$bag" \
+    && gzip -t "$bag.tar.gz" \
+    && echo "OK $bag.tar.gz" || echo "FAIL $bag"
+done
+
+sha256sum *.tar.gz > SHA256SUMS
+sha256sum -c SHA256SUMS
+du -sh *.tar.gz
+```
+
+Pass: one `OK` per bag and `OK` for every line of `sha256sum -c`. Upload the `*.tar.gz` files together with `SHA256SUMS`. The original bag folders stay in place; delete them only after the upload is confirmed.
+
+After downloading, check and extract:
+
+```bash
+sha256sum -c SHA256SUMS
+tar -I pigz -xf socialgen_hi_cont_YYYYMMDD_HHMMSS.tar.gz
+```

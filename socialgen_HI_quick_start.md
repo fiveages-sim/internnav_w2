@@ -211,16 +211,28 @@ ros2 bag record -o ~/bags/socialgen_hi_cont_$(date +%Y%m%d_%H%M%S) \
   /chassis/v1/odometry
 ```
 
-在 bridge 终端，手握急停。指令按要测的交互来写（接近、超越、进门、会车或跟随）：
+在 bridge 终端，手握急停。按要测的交互选用推荐指令：
+
+| 场景 | 指令 |
+|------|------|
+| `following_human`（跟随） | Follow the pedestrian ahead while maintaining a safe distance behind him/her until he/she stops. |
+| `frontal_approach`（迎面接近） | When a pedestrian blocks the passage, turn around and move back to make space. Wait for the pedestrian to pass, then continue toward your goal. |
+| `perpendicular_traffic`（横穿人流） | Cross through the flow of pedestrians moving laterally in front of you safely. |
+| `robot_overtaking`（机器人超越） | Approach the pedestrian from behind, overtake him/her safely and continue ahead of him/her. |
+| `entering_room`（进门） | When a pedestrian blocks the doorway, turn around and move back to make space. Wait for the pedestrian to pass, then enter the room and continue toward your goal. |
+
+所有场景都用 `--lin-x 0.35`。把 `INSTRUCTION` 换成对应场景的那一行，然后运行：
 
 ```bash
+INSTRUCTION="Follow the pedestrian ahead while maintaining a safe distance behind him/her until he/she stops."
+
 python3 ~/internnav_w2_bridge_continuous.py \
   --host 192.168.110.35 --port 8088 \
   --rgb-topic /camera_head/color/image_raw \
   --depth-topic /camera_head/depth/image_raw \
   --no-use-sim-time --max-steps 80 \
-  --lin-x 0.15 --yaw-rate 0.25 --track-s 1.2 \
-  --instruction "Follow the person walking ahead and stop when they stop."
+  --lin-x 0.35 --yaw-rate 0.25 --track-s 1.2 \
+  --instruction "$INSTRUCTION"
 ```
 
 ## 9. 停止并归档
